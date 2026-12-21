@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frontiers · Scene inspector</title>
+<style>
+*{box-sizing:border-box}body{background:#0b1118;color:#edf5f9;font:15px/1.5 "Segoe UI",sans-serif;margin:0;padding:28px 4%}
+main{max-width:1160px;margin:auto}header,.row,.tabs,.legend{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:30px;font-weight:550;letter-spacing:-1px;margin:4px 0 0}h2{font-size:17px;font-weight:550;margin:0}
+small,code,select,button,.count{font:13px/1.45 Consolas,monospace}small{color:#64e7cc;letter-spacing:1.8px}
+button,select{color:inherit;background:#182532;border:1px solid #36495c;padding:9px 13px;border-radius:7px;cursor:pointer}
+button[aria-pressed=true]{background:#78e8cf;color:#0d2423;border-color:#78e8cf}
+button:hover,select:hover{border-color:#80e2d3}.tabs{gap:6px}
+section,aside{min-width:0;border-radius:12px;border:1px solid #2c3f4f;background:#121e29;overflow:hidden}
+.grid{display:grid;grid-template-columns:1.7fr 1fr;gap:16px;margin-top:24px}.pad{padding:17px 19px}
+canvas{display:block;width:100%;background:#0e1721}
+p,footer,.legend{font-size:14px;color:#a2b6c7;margin:8px 0}.legend{justify-content:flex-start;gap:22px}
+#which{color:#ffc772}strong{font-weight:550;color:white}#summary{min-height:43px}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:9px 5px;text-align:left;border-bottom:1px solid #2d3b48}
+th{color:#95a9ba;font-weight:450}td:last-child{text-align:right}tr[data-id]{cursor:pointer}tr[data-id]:hover,tr.mark{background:#253544}
+.ok{color:#78e8cf}.no{color:#f5b971}.rule{border-top:1px solid #2d3b48;margin-top:13px;padding-top:15px}
+#actor{padding:5px 9px}#state{display:block;white-space:pre-wrap;line-height:1.8;color:#cde0ef;margin-top:13px}
+footer{margin-top:20px;max-width:106ch}#motion{margin:16px 0 0}#time{width:min(76%,500px);accent-color:#6fe6cb;vertical-align:middle}
+@media(max-width:840px){.grid{grid-template-columns:1fr}body{padding:18px 12px}header{align-items:start}.pad{padding:14px}h1{font-size:25px}}
+#ms{white-space:nowrap}#time{width:min(64%,500px)}
+</style>
+<main>
+<header><div><small>FRONTIERS &nbsp; / &nbsp; SCENE RESEARCH</small><h1>Actor placement &amp; visibility</h1></div>
+<label>Fixture &nbsp; <select id="fixture"><option value="10">Doorway · visible</option><option value="11">Doorway · hidden</option><option value="12">Lower passage</option><option value="0">Room 206 · movement</option></select></label></header>
+<div id="motion" hidden><label>Time <input type="range" id="time" min="0" max="9" value="0"> <output id="ms"></output></label></div>
+<div class="grid"><section>
+<div class="row pad"><h2 id="title"></h2><code id="which"></code></div>
+<canvas id="scene" width="960" height="570" aria-label="Actor positions and room openings"></canvas>
+<div class="pad"><div class="legend"><span style="color:#78e8cf">● Accepted</span><span style="color:#ffc772">○ Rejected</span><span style="color:#8bbcff">▱ Portal</span></div>
+<p id="summary"></p></div></section>
+<aside class="pad"><div class="row"><h2>Actor calls</h2><div class="tabs"><button id="render">Render</button><button id="query">Query</button></div></div>
+<p id="counts"></p>
+<table><thead><tr><th>Call</th><th>Actor</th><th>Planes</th><th>Decision</th></tr></thead><tbody id="calls"></tbody></table>
+<div class="row rule"><strong>Placement</strong><select id="actor" aria-label="Actor"></select></div>
+<code id="state"></code>
+</aside></div>
+<footer>Controlled camera and actors in LAVASTM zone 0. These diagrams use the recorded world coordinates and portal vertices. Symbol sizes are illustrative. Actor calls follow interpreted EE instructions. The synthetic clock, range and resident models do not establish a retail scene.</footer>
+</main>
+<script>
+const data=/*fixture*/null;
+const el=id=>document.getElementById(id),c=el('scene'),g=c.getContext('2d');
+let mode='render',selected=1;
+const format=values=>values.map(x=>x.toFixed(2)).join('  ');
+const paint=(text,x,y,color='#9bacbc')=>{g.fillStyle=color;g.fillText(text,x,y)};
+function refresh(){
+ const k=+el('fixture').value, moving=k===0, lower=k===12, doorway=!lower&&!moving;
+ const f=data.frames[moving?+el('time').value:k], calls=f[mode].actor_calls;
+ const accepted=new Set(calls.filter(d=>d.decision==='accepted').map(d=>d.id));
+ el('motion').hidden=!moving;el('ms').textContent=f.label;
+ el('render').setAttribute('aria-pressed',mode==='render');el('query').setAttribute('aria-pressed',mode==='query');
+ el('title').textContent=moving?'Motion in room 206':lower?'Lower passage · plan':'Room 491 to 845 · elevation';
+ el('which').textContent=doorway?'Z / Y':moving?'X / Y':'X / Z';
+ el('summary').textContent=moving?'Each time step commits location before orientation. The line joins ten samples of the same actor.':lower?'The dashed line connects the eye and the actor cluster. Room extents overlap in this two-dimensional view.':'Portals 0 and 3 share a horizontal edge. The elevation looks along X. The two openings produce separate visits to the same actors. Actor 3 is off the left edge.';
+ el('counts').textContent=calls.length+' visits · '+accepted.size+' accepted · '+f[mode].passages.length+' portal entries';
+ const current=f.actors.find(a=>a.id===selected)||f.actors[0];selected=current.id;
+ el('actor').replaceChildren(...f.actors.map(a=>new Option('Actor '+a.id,a.id,false,a.id===selected)));
+ el('state').textContent='Room     '+current.rooms.join(', ')+'\nFlags    0x'+current.flags.toString(16).padStart(2,'0')+'\nXYZ      '+format(current.position)+'\nHPR      '+format(current.hpr)+'\nRadius   '+current.sphere[3].toFixed(3);
+ el('calls').replaceChildren();
+ calls.forEach((a,i)=>{
+  const row=el('calls').insertRow();row.dataset.id=a.id;row.className=a.id===selected?'mark':'';
+  for(const value of [i+1,a.id,a.planes,a.decision.replace('hidden_or_proxy','hidden / proxy')])row.insertCell().textContent=value;
+  row.lastChild.className=a.decision==='accepted'?'ok':'no';
+  row.onclick=()=>{selected=a.id;refresh()};
+ });
+ const [ix,iy,x0,y0,s]=doorway?[2,1,4800.8,0,27]:moving?[0,1,5436,45,59]:[0,2,4586,4900,.84];
+ const pt=p=>[480+(p[ix]-x0)*s,285-(p[iy]-y0)*s];
+ const path=points=>{g.beginPath();points.forEach(p=>g.lineTo(...pt(p)));g.stroke()};
+ g.clearRect(0,0,960,570);g.lineWidth=1;g.strokeStyle='#1c2a39';g.font=(c.clientWidth<500?'27':'19')+'px Consolas,monospace';
+ for(let j=0;j<960;j+=48){g.beginPath();g.moveTo(j,0);g.lineTo(j,570);g.stroke();g.beginPath();g.moveTo(0,j);g.lineTo(960,j);g.stroke()}
+ g.lineWidth=3;
+ if(doorway){
+  for(const i of [0,3]){
+   const p=data.rooms[491].portals[i].vertices;
+   g.strokeStyle='#8bbcff';path([...p,p[0]]);g.fillStyle='#28436066';g.fill();
+   const y=Math.min(...p.map(v=>pt(v)[1]));paint('Portal '+i,688,y+41,'#8bbcff');
+  }
+  paint('Z 4794.55',226,538);paint('4807.12',610,538);paint('Y 2.00',166,236);
+ }else if(moving){
+  g.strokeStyle='#91b9ff';path(data.frames.slice(0,10).map(v=>v.actors[0].position));
+  paint('0 ms',260,94);paint('200–225 ms',640,491);
+ }else{
+  for(const id of [491,845]){
+   const b=data.rooms[id].bounds, [x,y]=pt(b),[r,t]=pt(b.slice(3));
+   g.strokeStyle='#49729d';g.strokeRect(x,t,r-x,y-t);paint('Room '+id,x+10,t+25,'#8bbcff');
+  }
+  g.strokeStyle='#b3bcce';g.setLineDash([6,7]);path([f.eye,current.position]);g.setLineDash([]);
+  const [x,y]=pt(f.eye);paint('Eye',x+14,y,'#fff');g.fillStyle='white';g.fillRect(x-4,y-4,8,8);
+ }
+ for(const a of f.actors){
+  if(lower&&a.id!==selected)continue;
+  const [x,y]=pt(a.position),color=accepted.has(a.id)?'#78e8cf':'#ffc772';
+  g.beginPath();g.arc(x,y,11,0,Math.PI*2);g.strokeStyle=color;g.lineWidth=3;g.stroke();
+  g.fillStyle=accepted.has(a.id)?color:'#0e1721';g.fill();
+  if(a.id===selected){g.beginPath();g.arc(x,y,19,0,Math.PI*2);g.lineWidth=2;g.strokeStyle='#e0eeff';g.stroke()}
+  paint('A'+a.id,x+(doorway&&a.id===0?-54:24),y+(doorway&&a.id===0?-23:-18),color);
+ }
+ document.body.dataset.ready='yes';
+}
+for(const id of ['render','query'])el(id).onclick=()=>{mode=id;refresh()};
+el('actor').onchange=()=>{selected=+el('actor').value;refresh()};
+el('fixture').onchange=()=>{selected=1;refresh()};
+el('time').oninput=refresh;window.onresize=refresh;refresh();
+</script></html>

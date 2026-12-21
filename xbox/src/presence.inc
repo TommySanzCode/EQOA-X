@@ -1,0 +1,129 @@
+// Presentation-only smoothing. The server continues to own entity identity,
+// movement updates, teleport destinations and interaction outcomes.
+struct RemotePose {
+    unsigned id,model,at,period;
+    float amount(unsigned tick)const{return period?fminf(1.f,(tick-at)/float(period)):1.f;}
+    float from[3],to[3],start,turn,tilt,rise;
+};
+struct Interpolation {
+    RemotePose samples[2][MAX_ENTITIES];
+    unsigned side,count,sequence,at;
+} motion;
+static_assert(MAX_ENTITIES<=255,"one-based presentation indices must fit in a byte");
+void smooth_actors(){
+    if(!s.entity_count){motion.count=0;return;}
+    if(s.entity_seq!=motion.sequence||s.entity_count!=motion.count){
+        auto &next=motion.samples[1-motion.side];auto &prev=motion.samples[motion.side];
+        unsigned elapsed=g.tick-motion.at;
+        unsigned period=elapsed<60?60:elapsed>140?140:elapsed;
+        // Packets can reorder the whole crowd. Index just the preceding
+        // snapshot, chaining in source order so duplicate IDs still pick
+        // the first matching model. Zero terminates each one-based chain.
+        auto bucket=[](unsigned id){return (id*2654435761u)>>26;};
+        unsigned char first[64]={},link[MAX_ENTITIES];
+        if(elapsed<=450)for(unsigned k=motion.count;k;k--){
+            unsigned h=bucket(prev[k-1].id);
+            link[k-1]=first[h];first[h]=(unsigned char)k;
+        }
+        for(unsigned j=0;j<s.entity_count;j++){
+            auto &e=s.entities[j];auto &q=next[j];
+            q.id=e.id;q.model=e.model;q.at=g.tick;q.period=period;
+            memcpy(q.from,e.pos,12);memcpy(q.to,e.pos,12);q.start=e.heading;q.turn=0;
+            q.tilt=e.pitch;q.rise=0;
+            if(elapsed>450||e.id==s.player.who.id)continue;
+            for(unsigned k=first[bucket(q.id)];k;k=link[k-1]){
+                auto &a=prev[k-1];
+                if(a.id!=q.id||a.model!=q.model)continue;
+                float dist=0;
+                for(int i=0;i<3;i++){float d=a.to[i]-q.to[i];dist+=d*d;}
+                if(dist>64.f)break;
+                // A stationary player can be repeated in packets about another
+                // actor. Do not restart the last step or turn on identical poses.
+                if(e.role==2&&dist==0.f&&fabsf(e.heading-(a.start+a.turn))<.0001f&&
+                   fabsf(e.pitch-(a.tilt+a.rise))<.0001f){q=a;break;}
+                const float u=a.amount(g.tick);
+                for(int i=0;i<3;i++)q.from[i]=a.from[i]+(a.to[i]-a.from[i])*u;
+                q.start=a.start+a.turn*u;
+                q.tilt=a.tilt+a.rise*u;q.rise=e.pitch-q.tilt;
+                float diff=e.heading-q.start;
+                q.turn=diff==0.f?diff:atan2f(sinf(diff),cosf(diff));
+                break;
+            }
+        }
+        motion.side^=1;motion.count=s.entity_count;motion.sequence=s.entity_seq;
+        motion.at=g.tick;
+    }
+    for(unsigned i=0;i<motion.count;i++){
+        auto &e=s.entities[i];auto &q=motion.samples[motion.side][i];
+        const float u=q.amount(g.tick);
+        for(unsigned j=0;j<3;j++)e.pos[j]=q.from[j]+(q.to[j]-q.from[j])*u;
+        e.heading=q.start+q.turn*u;
+        e.pitch=q.tilt+q.rise*u;
+    }
+}
+
+bool in_group(unsigned id){
+    for(unsigned j=0;j<s.members;j++)if(s.group[j].id==id)return true;
+    return false;
+}
+void names(Canvas &c){
+    // VINameSprite anchors at node 3 plus 0.6. Use the fallback head
+    // position if there is no named joint on this model.
+    struct Label {const char *text;float distance;int left,top,width;float head[3];};
+    Label options[MAX_ENTITIES];
+    unsigned char order[MAX_ENTITIES];
+    unsigned n=0;
+    static char full[MAX_ENTITIES][84];
+    auto label=[&](unsigned row){
+        const auto &e=s.entities[row];const unsigned id=e.id;
+        const float *foot=e.pos;
+        float d=0;
+        for(int k=0;k<3;k++){float v=foot[k]-view.camera_origin[k];d+=v*v;}
+        if(d>22*22)return;
+        const char *name=e.name;
+        if(e.role==2)for(unsigned i=0;i<s.label_count;++i){
+            const auto &tag=s.labels[i];if(tag.id!=id)continue;
+            if(*tag.surname){
+                snprintf(full[row],sizeof full[row],"%.39s %.39s",e.name,tag.surname);name=full[row];
+            }
+            break;
+        }
+        if(!name[0])return;
+        float p[3]={foot[0],foot[1]+2.f,foot[2]},m[16],x,y;
+        if(actor_slot(id,3,m)==2)for(int k=0;k<3;k++)p[k]=m[12+k]+.6f*m[4+k];
+        if(!project(p,x,y))return;
+        int w=c.width(name),left=320+(int)(320*x)-w/2,top=240-(int)(224*y)-14;
+        if(left<24||left+w>=616||top<38||top>405)return;
+        if(id==g.target)d=-1.f; // keep the current target when labels overlap
+        options[row]={name,d,left,top,w,{p[0],p[1],p[2]}};
+        unsigned i=n++;
+        while(i&&options[order[i-1]].distance>d){order[i]=order[i-1];--i;}
+        order[i]=(unsigned char)row;
+    };
+    // The field reference labels other people. Self remains available on LT.
+    for(unsigned j=0;j<s.entity_count;j++){
+        const auto &e=s.entities[j];
+        if(!e.model||e.id==s.player.who.id)continue;
+        label(j);
+    }
+    unsigned shown=0;
+    for(unsigned i=0;i<n&&shown<24;i++){
+        const unsigned row=order[i];const auto &a=options[row];bool overlap=false;
+        for(unsigned j=0;j<shown;j++){
+            const auto &b=options[order[j]];
+            if(a.left<b.left+b.width+5&&a.left+a.width+5>b.left&&a.top<b.top+18&&a.top+18>b.top){overlap=true;break;}
+        }
+        if(overlap)continue;
+        // Only test world triangles for a label that still fits. A hidden
+        // label never reserves space, even when it belongs to the target.
+        const auto &e=s.entities[row];
+        if(media_name_hidden(view.camera_origin,a.head,e.pos,view.near_value))continue;
+        unsigned color=e.role<2?0xffd4c06f:(e.name_style&1)?0xff5aff50:0xff64afdc;
+        if(in_group(e.id))color=green;
+        unsigned mark=0;
+        if(s.extras&2048)for(unsigned k=0;k<s.label_count;k++)if(s.labels[k].id==e.id)mark=s.labels[k].mark;
+        if(mark==1||mark==2)c.center(a.top-19,mark==1?"!":"?",0xffffdb26,a.left+a.width/2);
+        c.text(a.left+1,a.top+1,a.text,0xff0b0807);c.text(a.left,a.top,a.text,color);
+        order[shown++]=(unsigned char)row;
+    }
+}

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frontiers · Animation playback</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101618;color:#ede9de;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1150px;margin:auto;padding:4vh 4vw}
+header,nav,.controls,.label{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+h1{font:normal clamp(28px,4vw,44px) Georgia,serif;letter-spacing:-1px;margin:4px 0 20px}
+small,.time,dt,#stamp{font:12px/1.6 Consolas,monospace;letter-spacing:.08em;color:#a5c6c2}
+main>small,dt{text-transform:uppercase}small strong{color:#d5bc84}
+.stage{display:grid;grid-template-columns:2fr 1fr;border:1px solid #364442;border-radius:12px;overflow:hidden;background:#151e20}
+.view{position:relative;background:radial-gradient(ellipse at 50% 41%,#304145,#172427 78%)}
+canvas{display:block;width:100%;height:clamp(400px,55vh,610px);cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+.view span{position:absolute;left:18px;bottom:12px;font-size:12px;color:#afc4c0;pointer-events:none}
+aside{padding:24px;border-left:1px solid #364442}button,select{color:inherit;background:#1d292c;border:1px solid #435351;border-radius:6px;padding:8px 13px;font:inherit;cursor:pointer}
+button:hover,select:hover{background:#2a393b}button.active,#play{background:#dfc28a;color:#11191b;border-color:#dfc28a}
+#play{min-width:88px;font-weight:600}#stamp{color:#f6d7a1;font-size:16px}
+dl{margin:10px 0 14px;display:grid;grid-template-columns:1fr auto;gap:6px}dd{margin:0;font:14px Consolas,monospace}
+section{padding-top:12px;border-top:1px solid #384849;margin-top:12px}
+section b{font-size:16px;font-weight:500}
+.controls{margin:20px 0 10px;justify-content:flex-start}input{accent-color:#e0c58e;cursor:pointer}
+#seek{display:block;width:100%;margin:8px 0 14px}
+nav{justify-content:flex-start}nav button{font-size:13px}label{cursor:pointer}
+p{color:#adbfbc;font-size:13px}#event{color:#e1c690;font:13px Consolas,monospace;min-height:1.5em}
+.channels{display:grid;grid-template-columns:1fr 1fr;gap:20px}.stage{grid-template-columns:1.4fr minmax(375px,1fr)}
+.view canvas{position:absolute;inset:0;height:100%}.view{min-height:clamp(370px,55vh,580px)}
+@media(max-height:800px){main{padding-top:15px}h1{font-size:34px;margin-bottom:10px}aside{padding:16px 22px}aside p{margin-bottom:0}.controls{margin-top:12px}}
+@media(max-width:820px){.stage{display:block}aside{border:0;padding:16px}.channels{gap:14px}dd,dt{font-size:11px}.view{min-height:320px}button,select{padding:7px 10px}header{margin-bottom:8px}}
+</style>
+<main>
+<small><strong>Frontiers</strong> &nbsp; / &nbsp; PS2 disc research</small>
+<header><h1>Animation playback</h1><small>CHAR.ESF &nbsp; 0x06AEB9</small></header>
+<div class="stage">
+<div class="view"><canvas aria-label="Animated armor and joint hierarchy"></canvas><span>Drag to orbit · Scroll to zoom</span></div>
+<aside>
+<div class="label"><small>Scene time</small><output id="stamp"></output></div>
+<div class="channels" id="channels"></div>
+<section><small>Latest sound call</small><div id="event"></div></section>
+<p>40 bones · 332 vertices · 212 triangles<br>Partial armor mesh with four base textures</p>
+</aside>
+</div>
+<div class="controls">
+<button id="play">Play</button><button id="step">+25 ms</button>
+<select aria-label="Playback rate" id="rate"><option value=".25">¼ speed</option><option value=".5">½ speed</option><option selected value="1">1× speed</option></select>
+<label><input type="checkbox" id="rig" checked> Bones</label>
+<label><input type="checkbox" id="skin" checked> Armor</label>
+<label><input type="checkbox" id="audio"> Sound</label>
+<button id="reset">Reset view</button>
+</div>
+<input type="range" aria-label="Time in milliseconds" min="0" max="5975" step="25" value="0" id="seek">
+<nav aria-label="Jump to action"></nav>
+<p>This local replay uses the reconstructed C player and disc samples at 25 ms intervals. The action schedule, camera and volume inputs are test settings. Skinning and mono audio use host approximations. Hardware output remains unverified.</p>
+</main>
+<script>
+/*pose*/
+/*skin*/
+/*texture*/
+const src=/*source*/null;
+const $=id=>document.getElementById(id), canvas=document.querySelector('canvas'), g=canvas.getContext('2d');
+const pose=EQOAPose, skin=EQOASkin, mesh=src.mesh, prepared=skin.prepare({hierarchy:{nodes:src.bones.map(b=>({
+  bind_quaternion_xyzw:b[1].slice(0,4),bind_scale:b[1][4],bind_position_xyz:b[1].slice(5)}))}});
+const textures={},sounds={},cache=[],stages=[[0,'Default'],[1500,'Attack 35'],[2400,'Return'],[2750,'Attack 32'],[3650,'Return'],[4100,'Forward'],[4900,'Reverse'],[5650,'Return']];
+let tick=0,yaw=-.43,pitch=.08,zoom=1,playing=false,prev,baseTime=0,animation;
+const voices=new Map();
+const hex=v=>'0x'+v.toString(16).toUpperCase().padStart(6,'0');
+function sample(i){
+ if(cache[i])return cache[i];
+ const matrices=[];
+ src.frames[i].pose.forEach((f,j)=>{
+   const [parent,,,fix]=src.bones[j],m=pose.transform(f.slice(0,4),fix.map(x=>x*f[4]),f.slice(5));
+   matrices.push(parent<0?m:pose.multiply(m,matrices[parent]));
+ });
+ return cache[i]={joints:matrices.map(m=>m.slice(12,15)),vertices:skin.deform(mesh,prepared.inverseBind,matrices).positions};
+}
+function render(){
+ const {joints,vertices}=sample(tick),w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(2,devicePixelRatio||1);
+ if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)}
+ g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+ const scale=Math.min(w,h)*.43*zoom,cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+ function project([x,y,z]){
+   y-=.92;z-=.1;
+   const a=x*cy+z*sy,b=z*cy-x*sy;
+   return [w/2+scale*a,h/2-scale*(y*cp-b*sp),y*sp+b*cp];
+ }
+ function line(a,b,color,size){g.strokeStyle=color;g.lineWidth=size;g.beginPath();g.moveTo(...a.slice(0,2));g.lineTo(...b.slice(0,2));g.stroke()}
+ for(let j=-8;j<=8;j++){
+   line(project([j/4,0,-2]),project([j/4,0,2]),'#8ec3b825',1);
+   line(project([-2,0,j/4]),project([2,0,j/4]),'#8ec3b825',1);
+ }
+ let painted=0;
+ if($('skin').checked){
+   const pts=vertices.map(project);
+   const faces=mesh.triangles.map(t=>({t,depth:t.indices.reduce((s,i)=>s+pts[i][2],0)})).sort((a,b)=>b.depth-a.depth);
+   for(const {t} of faces){
+     const layer=src.layers[t.material],rec=textures[layer.surface_id];if(!rec)continue;
+     const dst=t.indices.map(i=>pts[i]),uv=t.indices.map(i=>EQOATexture.uv(mesh.vertices[i].uv,layer.uv_matrix).map((v,k)=>v*(k?rec.img.height:rec.img.width)));
+     const m=EQOATexture.affine(uv,dst);if(!m)continue;
+     g.save();g.beginPath();dst.forEach(([x,y])=>g.lineTo(x,y));g.closePath();g.clip();g.transform(...m);
+     const min=[0,1].map(k=>Math.min(...uv.map(q=>q[k]))-1),max=[0,1].map(k=>Math.max(...uv.map(q=>q[k]))+1);
+     g.fillStyle=rec.pattern;g.fillRect(...min,max[0]-min[0],max[1]-min[1]);g.restore();painted++;
+   }
+ }
+ canvas.dataset.triangles=painted;
+ if($('rig').checked){
+   const xy=joints.map(project);
+   xy.forEach((point,i)=>{const parent=src.bones[i][0];if(parent<0)return;
+     line(point,xy[parent],'#081211b0',3.3);line(point,xy[parent],'#9bded9df',1.35);
+   });
+   xy.forEach(([x,y])=>{g.fillStyle='#ffe1a5';g.beginPath();g.arc(x,y,2.3,0,2*Math.PI);g.fill()});
+ }
+}
+function silence(){for(const voice of voices.values())voice.pause();voices.clear()}
+function update(i,sound=false){
+ const prior=tick;
+ tick=(i+src.frames.length)%src.frames.length;
+ const f=src.frames[tick];$('seek').value=f.ms;$('stamp').textContent=(f.ms/1000).toFixed(3)+' s';
+ $('channels').innerHTML=f.channels.map((c,i)=>'<section><b>Channel '+i+' · Slot '+c.slot+'</b><dl>'+
+ [['Clip',hex(c.clip)],['Play',c.id],['Frame',c.frame+' → '+c.next],['Phase',c.phase.toFixed(3)],['Speed',c.speed.toFixed(2)],['Blend',c.blend===null?'—':Math.round(c.blend*100)+'%'],['State',['Loop','Once','Hold','Stopped'][c.mode]]]
+ .map(([a,b])=>'<dt>'+a+'</dt><dd>'+b+'</dd>').join('')+'</dl></section>').join('');
+ const last=src.events.filter(e=>e[0]<=f.ms).pop();
+ $('event').textContent=last?last[0]+' ms · '+last[1]+' '+hex(last[3]):'—';
+ if(sound&&$('audio').checked){
+  for(const [ms,op,id,off,gain,pan,rate] of src.events){
+    if(ms<=f.ms && (tick<prior||ms>prior*25)){
+     if(op==='stop'){voices.get(id)?.pause();voices.delete(id)}
+     if(op==='play'){const voice=sounds[off].cloneNode();voices.set(id,voice);voice.playbackRate=rate/4096;voice.volume=Math.max(0,Math.min(1,gain));voice.play().catch(e=>{if(e.name!=='AbortError')$('audio').checked=false})}
+    }
+  }
+ }
+ const active=stages.filter(s=>s[0]<=f.ms).length-1;
+ document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('active',i===active));
+ render();
+}
+function pause(){playing=false;cancelAnimationFrame(animation);$('play').textContent='Play';silence()}
+function seek(ms){pause();update(ms/25)}
+function animate(ts){
+ if(!playing)return;
+ baseTime=(baseTime+(ts-prev)*Number($('rate').value))%6000;prev=ts;
+ const next=Math.floor(baseTime/25);
+ if(next!==tick)update(next,true);
+ animation=requestAnimationFrame(animate);
+}
+$('play').onclick=()=>{if(playing)return pause();playing=true;prev=performance.now();baseTime=tick*25;$('play').textContent='Pause';animation=requestAnimationFrame(animate)};
+$('step').onclick=()=>seek((tick+1)*25);
+$('seek').oninput=()=>seek(+$('seek').value);
+$('rig').onchange=$('skin').onchange=render;$('audio').onchange=silence;
+$('reset').onclick=()=>{yaw=-.43;pitch=.08;zoom=1;render()};
+for(const [ms,label] of stages){const b=document.createElement('button');b.textContent=label;b.title=ms+' ms';b.onclick=()=>seek(ms);document.querySelector('nav').append(b)}
+canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId);
+canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId)){yaw+=e.movementX*.01;pitch=Math.min(1.5,Math.max(-1.5,pitch-e.movementY*.01));render()}};
+canvas.onwheel=e=>{e.preventDefault();zoom=Math.min(3,Math.max(.5,zoom*Math.exp(-e.deltaY*.001)));render()};
+window.onresize=render;
+for(const [off,url] of Object.entries(src.sounds))sounds[off]=new Audio(url);
+Promise.all(Object.entries(src.images).map(async ([key,url])=>{
+ const img=new Image();img.src=url;await img.decode();textures[key]={img,pattern:g.createPattern(img,'repeat')};
+})).then(()=>{update(0);document.body.dataset.ready='yes'});
+</script>
+</html>

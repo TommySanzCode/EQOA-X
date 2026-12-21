@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frontiers · 09a HUD comparison</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101818;color:#ede8dc;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1360px,94%);margin:3em auto}h1,h2{font:normal 2.2rem Georgia,serif;color:#f4d596;margin:0}h2{font-size:1.65rem}
+header{max-width:74ch}a{color:#a2ded6;text-underline-offset:4px}section{margin:2em 0;padding-top:1.5em;border-top:1px solid #43544e}
+section p{margin:.5em 0 1em;color:#bdd0c9}article{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+figure{margin:0}figcaption{margin:0 0 .6em;font-size:.85rem;color:#d6dedb}
+img{display:block;width:100%;height:auto;background:#424643}
+.ref{position:relative;overflow:hidden;aspect-ratio:4/3}.ref img{position:absolute;width:135.385%;left:-.46%;top:-.6%}
+@media(max-width:800px){article{grid-template-columns:1fr}main{margin:1.5em auto}}
+</style><main>
+<header><a href="../dist/playtests/Build-09a/START-HERE.txt">Xbox controls and installation</a>
+<h1>Frontiers · Build 09a</h1>
+<p>The Xbox column shows the actual HUD renderer with sample data over a neutral backdrop. The world and characters are absent in these desktop captures. The PS2 column uses the gameplay area from the saved recording. Its video overlay obscures part of the bottom edge. Open either panel for its full image.</p></header>
+<section><h2>Field HUD</h2><p>Target and health, compass, numbered ability bar and two chat lines.</p><article>
+<figure><figcaption>Xbox · Desktop overlay</figcaption><a href="runs/boot-focus/hud09a/field.png"><img alt="Field HUD on Xbox" src="runs/boot-focus/hud09a/field.png"></a></figure>
+<figure><figcaption><a href="https://www.youtube.com/watch?v=ddZ6K5qWQ5Q&amp;t=1692s">PS2 · 28:12 ↗</a></figcaption><div class="ref"><a href="../../output/playwright/eq28.png"><img alt="Reference for Field HUD" src="../../output/playwright/eq28.png"></a></div></figure>
+</article></section>
+<section><h2>NPC response</h2><p>Selected answer, exit prompt and translucent response panel.</p><article>
+<figure><figcaption>Xbox · Desktop overlay</figcaption><a href="runs/boot-focus/hud09a/reply.png"><img alt="NPC response on Xbox" src="runs/boot-focus/hud09a/reply.png"></a></figure>
+<figure><figcaption><a href="https://www.youtube.com/watch?v=ddZ6K5qWQ5Q&amp;t=1696s">PS2 · 28:16 ↗</a></figcaption><div class="ref"><a href="../../output/playwright/ref1696.png"><img alt="Reference for NPC response" src="../../output/playwright/ref1696.png"></a></div></figure>
+</article></section>
+<section><h2>Start menu</h2><p>Seven rows with the character viewport open. The host lacks Auction.</p><article>
+<figure><figcaption>Xbox · Desktop overlay</figcaption><a href="runs/boot-focus/hud09a/start.png"><img alt="Start menu on Xbox" src="runs/boot-focus/hud09a/start.png"></a></figure>
+<figure><figcaption><a href="https://www.youtube.com/watch?v=ddZ6K5qWQ5Q&amp;t=1702s">PS2 · 28:22 ↗</a></figcaption><div class="ref"><a href="../../output/playwright/ref1702.png"><img alt="Reference for Start menu" src="../../output/playwright/ref1702.png"></a></div></figure>
+</article></section>
+<section><h2>Quest Log</h2><p>The disc uses Remove. The recording shows Select. Xbox confirmation starts on No.</p><article>
+<figure><figcaption>Xbox · Desktop overlay</figcaption><a href="runs/boot-focus/hud09a/journal.png"><img alt="Quest Log on Xbox" src="runs/boot-focus/hud09a/journal.png"></a></figure>
+<figure><figcaption><a href="https://www.youtube.com/watch?v=ddZ6K5qWQ5Q&amp;t=1703s">PS2 · 28:23 ↗</a></figcaption><div class="ref"><a href="../../output/playwright/ref1703.png"><img alt="Reference for Quest Log" src="../../output/playwright/ref1703.png"></a></div></figure>
+</article></section>
+<a href="runs/boot-focus/hud09a/inspect.png">View the hold-A panel</a> · <a href="compare08c.html">Character screens</a></main></html>

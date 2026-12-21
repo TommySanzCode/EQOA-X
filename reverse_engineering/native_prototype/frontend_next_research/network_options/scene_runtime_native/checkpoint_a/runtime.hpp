@@ -1,0 +1,53 @@
+#pragma once
+#include "../factory_lifecycle_native/factory.hpp"
+#include "../factory_lifecycle_native/children.hpp"
+#include "../widget_hooks_native/hooks.hpp"
+#include "../widget_packets_native/packets.hpp"
+#include "../live_geometry_native/geometry.hpp"
+#include "../core_resources_native/resources.hpp"
+namespace eqoa::ntgui_runtime {
+using Word=std::uint32_t;using Object=ntgui_factory::Object;
+enum class Fault:Word {Ok,InvalidStorage,AlreadyBound,ResourceFailure,AllocationExhausted,UnsupportedHook,UnsupportedMethod,UnsupportedCallbacks,UnknownClass,UnknownParent,ComponentFailure};
+struct Failure {Fault fault=Fault::Ok;Word entry=0,object=0,component_status=0;};
+// Stable retained storage. The arena is caller-owned, zero-initialized by this
+// platform allocator per allocated span, and must not overlap this owner.
+// A zero-result allocation is original exhaustion; its original error message
+// is recorded, and no created prefix is replayed or automatically destroyed.
+struct Storage {
+ ntgui_factory::Storage factory;ntgui_factory::ChildStorage children;
+ ntgui_packets::Index index;ntgui_packets::State packets;
+ Word core_guard=0,core_table[eqoa_core_resources::TableWords]{};
+ std::uint8_t* arena=nullptr;std::size_t arena_bytes=0,arena_used=0;
+ Word allocations=0,packet_allocations=0,resource_calls=0,hooks=0,methods=0;
+};
+class Runtime {
+public:
+ Fault bind(Storage&,std::uint8_t*arena,std::size_t bytes,Word width,Word height) noexcept;
+ Fault construct(const ntgui_factory::Request&,Word& result) noexcept;
+ const Failure& failure()const noexcept{return failure_;}
+ Object find(Word id)const noexcept{return factory_.find(id);}
+ const Storage* storage()const noexcept{return storage_;}
+private:
+ Storage* storage_=nullptr;ntgui_factory::Factory factory_;ntgui_factory::Children children_;
+ ntgui_widget_hooks::Display display_{};Failure failure_{};
+ bool fail(Fault,Word entry=0,Word object=0,Word status=0) noexcept;
+ bool method(Word klass,Word slot,Word&) noexcept;
+ bool packet(Word,Object) noexcept;
+ bool hook(Word,Object) noexcept;
+ bool call(Word,Object) noexcept;
+ bool attach(Word,Word,Object) noexcept;
+ static bool resource_cb(void*,Word);
+ static bool allocate_cb(void*,Word,Object&);
+ static bool allocation_error_cb(void*,Word);
+ static bool hook_cb(void*,ntgui_factory::Factory&,Word,Object,const ntgui_factory::Request&);
+ static bool parent_cb(void*,Word,Word&);
+ static bool attach_cb(void*,Word,Word,Object);
+ static bool packet_cb(void*,Word,Object);
+ static bool child_cb(void*,const ntgui_factory::Request&,Word&);
+ static bool index_cb(void*,Word,Word&,std::uint8_t*);
+ static bool hooks_packet_cb(void*,Word,ntgui_widget_hooks::Object);
+ static bool hooks_resolve_cb(void*,Word,Word,Word&);
+ static bool hooks_call_cb(void*,Word,ntgui_widget_hooks::Object);
+ static bool hooks_callbacks_cb(void*,Word,ntgui_widget_hooks::Object,Word);
+};
+}

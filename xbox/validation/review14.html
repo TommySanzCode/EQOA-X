@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,"><title>Frontiers · Build 14a | Gameplay review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#e4ede9;background:#10191b;font:15px/1.52 'Segoe UI',Arial,sans-serif}
+main{max-width:1680px;margin:auto;padding:26px 3.3vw 44px}header,.controls,nav,.bar,.filters{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header,.bar{justify-content:space-between}aside{max-width:640px;flex:1 1 440px}h1{font:normal clamp(32px,3.6vw,52px)/1.13 Cambria,serif;letter-spacing:-1px;margin:10px 0}
+.kicker{color:#eec889;text-transform:uppercase;letter-spacing:2px;font:bold 12px 'Segoe UI'}p,small{color:#b3c5c2;margin:8px 0}
+figure{margin:4px 0 8px;background:#030809;border-radius:8px;padding:12px;flex:1 1 420px;max-width:530px;border:1px solid #375150}canvas{width:100%;display:block;background:#000}
+figcaption{font-size:13px;text-align:center;color:#c0cdca;padding-top:5px}button,select,input,.csv{font:inherit;color:#e3f2ee;border-radius:6px;border:1px solid #405452;background:#162528;padding:8px 12px;cursor:pointer}
+input{cursor:text;min-width:220px;flex:1}button:disabled{opacity:.4;cursor:default}a{color:#a4e2d3;text-underline-offset:3px}
+button:hover:enabled,.csv:hover,select:hover{background:#273c40}button[aria-pressed=true]{background:#eac58d;color:#162528;border-color:#eac58d;font-weight:bold}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #a5f0e3;outline-offset:3px}
+nav{border-top:1px solid #364746;padding:20px 0 6px;gap:6px}nav button{font-size:13px;padding:7px 9px}
+td strong{display:block;color:#f4dfb5;font-size:15px;margin:4px 0}td.main{min-width:210px;width:21%}td.sources{min-width:185px;width:23%}td.main small,td.sources small{display:block;margin:0 0 3px;color:#b6c7c4;font-size:12px}td.sources small:nth-child(n+2){margin-top:9px}
+.bar{margin:15px 0 11px}.bar span{font-variant-numeric:tabular-nums;color:#eec889}.filters{margin-top:13px;gap:8px}.csv{text-decoration:none;font-size:14px}
+section{border:1px solid #354949;border-radius:8px;overflow:auto;max-height:65vh}
+table{border-spacing:0;border-collapse:separate;width:100%;font-size:14px}
+td,th{text-align:left;vertical-align:top;min-width:124px;max-width:470px;padding:12px 14px;overflow-wrap:anywhere;border-bottom:1px solid #344445}
+th{position:sticky;top:0;background:#26383a;color:#b8d7d1;font-size:12px;letter-spacing:.4px;z-index:1}
+tr:nth-child(even){background:#142123}tr:hover{background:#203134}td.wide{min-width:260px}td.short{min-width:64px;width:74px}td.name{font-weight:600;color:#f6e3c2;min-width:145px}
+td code,td a{font:12px/1.55 Consolas,monospace}td a{display:block;margin-bottom:3px}.line{margin-bottom:6px}.badge{font-size:12px;display:inline-block;font-weight:bold;padding:2px 6px;color:#ffd9a1;background:#433522;border-radius:4px}
+.red{color:#ffb7a9;background:#502e29}.green{color:#a2e2c9;background:#1f443b}
+#intro{min-height:24px;color:#c7d7d3}#foot{font-size:13px}summary{cursor:pointer;color:#9ed7c5}summary:hover{text-decoration:underline}
+@media(max-width:700px){main{padding:16px}figure{max-width:100%}section{max-height:70vh}td,th{padding:8px}td.wide{min-width:224px}input{min-width:100%}}
+</style></head>
+<body><main>
+<header><aside><div class="kicker">Frontiers &nbsp; / &nbsp; Original Xbox &nbsp; / &nbsp; Build 14a</div>
+<h1>Gameplay comparison</h1><p id="overview"></p>
+<a href="../BUILD14.md">Review notes</a> &nbsp;·&nbsp; <a href="https://www.youtube.com/watch?v=QmolXhdTH4U&amp;t=26948s">Reference at 7:29:08</a> &nbsp;·&nbsp; <a href="../../dist/playtests/Build-14a/START-HERE.txt">Xbox installation</a>
+</aside>
+<figure><canvas width="600" height="100" id="preview" aria-label="Six settled difficulty rings from red through green"></canvas>
+<figcaption>Six target colors rendered by the desktop test on a black background</figcaption></figure></header>
+<nav aria-label="Tables" id="tabs"></nav>
+<p id="intro"></p>
+<div class="filters" id="filters"><input type="search" placeholder="Search this table" aria-label="Search this table" id="search" autocomplete="off" spellcheck="false"><button id="clear">Clear</button><a class="csv" href="gaps.csv" id="csv" download>Full CSV</a></div>
+<div class="bar"><span id="count" aria-live="polite"></span><div class="controls"><button id="first">First</button><button id="prev">Previous</button><button id="next">Next</button></div></div>
+<section tabindex="0" aria-label="Comparison records" id="box"><table><thead id="headers"></thead><tbody id="body"></tbody></table></section>
+<p id="foot">P0 covers targeting and combat. P1 covers disc, live and world behavior. P2 covers community options. P3 covers platform and staff features. A blank match means no result from that search. Matching code names, opcodes and dependencies alone cannot prove parity. Source links use the local workspace. Hover for the full path.</p>
+</main>
+<script id="records" type="application/json">__RECORDS__</script><script>
+'use strict';
+const $=id=>document.getElementById(id),db=JSON.parse($('records').textContent);
+const preview=$('preview').getContext('2d'),rgb=atob(db.preview),pix=preview.createImageData(600,100);
+for(let i=0,k=0;i<rgb.length;){for(let a=0;a<3;a++)pix.data[k++]=rgb.charCodeAt(i++);pix.data[k++]=255}preview.putImageData(pix,0,0);
+const tabs=db.tabs;
+$('overview').textContent=db.overview;
+const make=(tag,txt='')=>{let n=document.createElement(tag);n.textContent=txt;return n};
+const known=new Set(tabs.files.rows.map(r=>r[1]));known.add('xbox/validation/BUILD13.md');
+const number=n=>n.toLocaleString('en-US');
+let active,rows,index,choices,matches,start=0,limit=40,timer;
+function link(td,v){
+ let [base,line]=v.split(/:(?=\d+$)/);
+ if(!known.has(base)){td.append(make('code',v));return}
+ let a=make('a',base.split('/').slice(-2).join('/')+(line?' · '+line:''));a.title=v;
+ a.href='../../../'+base.split('/').map(encodeURIComponent).join('/')+(line?'#L'+line:'');a.target='_blank';a.rel='noopener';td.append(a)
+}
+function cell(k,v,td){
+ if(!v){td.textContent='—';return}
+ if(['Priority','ID','Line','End','Row','Group','Child','Parameter','Bytes','Lines','Functions','Definitions','ClientCount'].includes(k))td.className='short';
+ if(['Difference','Reference','Next','Port','ReferenceNotes','Review','Heading','Comment','Notes','File','NamedReferences','NumericCandidates'].includes(k))td.className='wide';
+ if(['Feature','Symbol','Event','Method','Name','Label','Argument','Identifier'].includes(k))td.className='name';
+ if(['Priority','Finding'].includes(k)){
+ let tag=make('span',v);tag.className='badge'+(['Missing','Known failure','P0'].includes(v)?' red':v.includes('Implemented')?' green':'');td.append(tag)
+ }else if(known.has(v.split(' | ')[0].replace(/:\d+$/,''))){
+ const more=v.split(' | ');more.slice(0,3).forEach(p=>link(td,p));
+ if(more.length>3){let d=make('details');d.append(make('summary','+'+(more.length-3)+' more'));more.slice(3).forEach(p=>link(d,p));td.append(d)}
+ }else if(k==='SHA256')td.append(make('code',v));
+ else td.textContent=v;
+}
+function show(){
+ const data=tabs[active],end=Math.min(matches.length,start+limit),body=$('body');
+ body.replaceChildren();$('box').scrollTo(0,0);
+ for(let j=start;j<end;++j){
+ let r=rows[matches[j]],tr=make('tr');
+ if(active==='gaps'){
+  const feat=make('td'),desc=make('td',r[5]),refs=make('td'),todo=make('td',r[8]);
+  feat.className='main';feat.append(make('small',r[0]+'   /   '+r[1]+'   /   '+r[2]),make('strong',r[4]));
+  cell('Finding',r[3],feat);desc.className='wide';todo.className='wide';
+  refs.append(make('small','Reference'));cell('',r[6],refs);refs.append(make('small','Xbox'));cell('',r[7],refs);
+  refs.className='sources';tr.append(feat,desc,refs,todo)
+ }else for(let i=0;i<r.length;i++){let td=make('td');cell(data.cols[i],r[i],td);tr.append(td)}
+ body.append(tr)
+ }
+ if(!end){let td=make('td','No matching records. Try a shorter term or clear the filters.');td.colSpan=data.cols.length;let tr=make('tr');tr.append(td);body.append(tr)}
+ $('count').textContent=(end?number(start+1)+'–'+number(end)+' of ':'')+number(matches.length)+' records';
+ $('next').disabled=end>=matches.length;$('first').disabled=$('prev').disabled=!start;
+}
+function filter(){
+ const tokens=$('search').value.toLowerCase().trim().split(/\s+/).filter(Boolean),rules=choices.filter(([i,s])=>s.value);
+ matches=[];start=0;
+ for(let j=0;j<rows.length;j++)if(rules.every(([i,s])=>rows[j][i]===s.value)&&tokens.every(t=>index[j].includes(t)))matches.push(j);
+ show()
+}
+function select(key){
+ clearTimeout(timer);active=key;const data=tabs[key];rows=data.rows;choices=[];
+ index=rows.map(r=>r.join('\n').toLowerCase());
+ $('csv').href=key+'.csv';$('search').value='';$('intro').textContent=data.note;
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.key===key));
+ $('headers').replaceChildren();let head=make('tr');$('headers').append(head);
+ for(let name of key==='gaps'?['Feature','Finding','Source locations','Next check']:data.cols){let th=make('th',name.replace(/([a-z])([A-Z])/g,'$1 $2'));th.scope='col';head.append(th)}
+ document.querySelectorAll('#filters select').forEach(s=>s.remove());
+ for(let k of data.filters){
+ let i=data.cols.indexOf(k),s=make('select');s.setAttribute('aria-label',k);s.append(new Option(k+' · all',''));
+ for(let v of [...new Set(rows.map(r=>r[i]))].sort())if(v)s.append(new Option(v,v));
+ $('clear').before(s);choices.push([i,s]);s.onchange=filter
+ }
+ filter()
+}
+for(let [k,v] of Object.entries(tabs)){let b=make('button',v.name+'  '+number(v.rows.length));b.onclick=()=>select(k);b.dataset.key=k;$('tabs').append(b)}
+$('search').oninput=()=>{clearTimeout(timer);timer=setTimeout(filter,100)};
+$('first').onclick=()=>{start=0;show()};$('next').onclick=()=>{start+=limit;show()};$('prev').onclick=()=>{start=Math.max(start-limit,0);show()};
+$('clear').onclick=()=>{$('search').value='';choices.forEach(([i,s])=>s.value='');filter()};select('gaps');
+</script></body></html>

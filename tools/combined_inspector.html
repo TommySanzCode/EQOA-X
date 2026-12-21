@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rooms 206 &amp; 204 · Frontiers</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#102f35;--sub:#4e6569;--bg:#f3f3ec;--line:#d3dcd5;--teal:#007767;--rust:#ac421f;--mono:Consolas,monospace}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",sans-serif}
+main{max-width:1140px;margin:auto;padding:32px 38px}
+header,.row,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+label,.eyebrow,.badge,th{font:600 12px/1.4 var(--mono);letter-spacing:1px;text-transform:uppercase}
+.eyebrow{color:var(--teal)}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.12;letter-spacing:-1.7px;margin:7px 0 10px}
+h2{font-size:20px;letter-spacing:-.45px;margin:0 0 6px}
+p{margin:4px 0;color:var(--sub)}
+.badge{color:var(--teal);border:1px solid #9cbab0;padding:8px 12px;border-radius:3px}
+nav{justify-content:start;margin:21px 0 12px;gap:6px}
+button{background:transparent;color:inherit;border:1px solid #b7c7c3;padding:8px 13px;border-radius:4px;font:600 14px "Segoe UI",sans-serif;cursor:pointer}
+button:hover{border-color:var(--teal)}
+button[aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
+button:disabled{cursor:default;opacity:.3}
+section{background:#fffefa;border:1px solid var(--line);padding:20px 23px;border-radius:7px;min-width:0}
+#chart{display:block;width:100%;cursor:crosshair;margin:12px 0 2px;touch-action:pan-y}
+.key{display:flex;gap:16px;color:var(--sub);font-size:13px;flex-wrap:wrap}
+.key i{display:inline-block;width:10px;height:10px;margin-right:5px}
+#range{flex:1;min-width:60px;accent-color:var(--teal);cursor:ew-resize}
+#tick{font:bold 14px var(--mono);min-width:96px}
+.scroll{display:flex;align-items:center;gap:10px;margin-top:11px}
+#story{min-height:50px;margin:12px 0 14px;padding:12px 16px;border-left:4px solid var(--rust);background:#f9e9d9}
+.grid{display:grid;grid-template-columns:1.16fr 1fr;gap:14px;align-items:start}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);margin:15px 0}
+strong{display:block;font:600 21px var(--mono);line-height:1.4}
+label,th{color:var(--sub)}
+table{width:100%;border-collapse:collapse;text-align:left;margin-top:12px;font:14px/1.3 var(--mono)}
+td,th{padding:7px 3px;border-bottom:1px solid #e6ebe6}
+td:last-child,th:last-child{text-align:right}
+td:first-child,th:first-child{padding-left:0}
+tr.retry{background:#fff1dd;color:#93451d}
+td.win{font-weight:bold;color:var(--teal)}
+#members{font:13px/1.6 var(--mono);overflow-wrap:anywhere}
+small{display:block;margin:10px 0;color:var(--sub);font-size:13px}
+details{margin-top:15px}
+summary{cursor:pointer;font-weight:600}
+footer{color:var(--sub);font:12px/1.6 var(--mono);margin:20px 0 0}
+@media(max-width:760px){main{padding:20px 12px}.badge{display:none}.grid{grid-template-columns:1fr}section{padding:15px 12px}table{font-size:12px}th,label{font-size:10px}nav button{font-size:13px;padding:6px 9px}.key{gap:8px;font-size:12px}strong{font-size:18px}.scroll{gap:6px}#tick{min-width:86px}#story{font-size:14px}}
+</style>
+<main>
+<header><div><div class="eyebrow">Frontiers &nbsp; / &nbsp; LAVASTM &nbsp; / &nbsp; Zone 0</div>
+<h1>When the floor unloads</h1><p>Follow a runner across 34 stream ticks in rooms 206 and 204.</p></div>
+<div class="badge">45 substeps matched</div></header>
+<nav aria-label="Jump to event">
+<button value="3">03 · Proxies</button><button value="12">12 · Contact</button>
+<button value="22">22 · Both rooms</button><button value="23">23 · Eviction</button>
+<button value="31">31 · Landing</button><button value="34">34 · Release</button>
+</nav>
+<section>
+<div class="row"><h2>Runner height and room state</h2>
+<div class="key"><span><i style="background:#007767"></i>Active</span><span><i style="background:#edb35e"></i>Proxies</span><span><i style="background:#8bb4d0"></i>Terrain only</span><span><i style="background:#e3e9e5"></i>Absent</span></div></div>
+<canvas id="chart" height="235" role="img" aria-label="Runner height falls from 29.508 to 22.688 after room 206 unloads at tick 23. Contact with terrain resumes at tick 31."></canvas>
+<div class="scroll"><output id="tick"></output><button id="prev" aria-label="Previous tick">←</button><input id="range" type="range" aria-label="Stream tick" min="1" max="34" value="23"><button id="next" aria-label="Next tick">→</button></div>
+</section>
+<div id="story" aria-live="polite"></div>
+<div class="grid"><section><h2>Movement queries</h2>
+<div class="stats" id="motion"></div>
+<div id="casts"></div>
+<small>Each controller frame advances 96 ms. The dots mark substeps. Dashed segments span ticks without a controller update.</small>
+</section>
+<section><h2>Scene ownership</h2><div class="stats" id="stats"></div>
+<div id="resources"></div>
+<small>Shared source counts are shown once a replacement exposes the source slot. The eye moves independently of the runner.</small>
+<details><summary>Room membership in list order</summary><div id="members"></div></details>
+</section></div>
+<footer>Linked EE instructions compared with C11 · controlled file readiness · no raster or live server<br>Combined scene · 00881be8 → 00888060 → 008a10b8</footer>
+</main>
+<script>
+const data=/*data*/null, el=id=>document.getElementById(id), chart=el('chart')
+const frames=new Map(data.frames.map(f=>[f.tick,f]))
+const notes={3:'Room 206 gains 14 placeholders. Their sprites have yet to arrive.',
+12:'The runner stands on group 206/1 and strikes the lead character. The retry keeps the first hit fraction.',
+22:'Both rooms are active. The group in slot 5 now has ten references across the two rooms.',
+23:'Room 206 loses its terrain and all 14 static actors. The lead character still blocks travel as the runner starts to fall.',
+24:'The lead moves aside. The runner can travel forward while falling.',
+26:'Room 206 terrain returns in a different slot. Its replacement actors are still pending.',
+29:'The terrain interrupts the forward motion. The runner is still falling.',
+31:'The runner lands on room 206 terrain. All 14 returning static actors are still placeholders.',
+33:'Room 206 finishes replacing its static actors. The runner stays on terrain.',
+34:'Room 204 unloads its ten actors. The shared group stays in slot 5 for room 206.'}
+const range=el('range'), roomIds=['206','204']
+function color(t,j){
+ const r=t.rooms[j]
+ if(r.flags===57)return '#007767'
+ if(t.actors.some(a=>a.startsWith(j+'/')))return '#edb35e'
+ return r.slot===null?'#e3e9e5':'#8bb4d0'
+}
+function draw(){
+ const w=chart.clientWidth,h=235,d=window.devicePixelRatio||1
+ chart.width=w*d; chart.height=h*d; chart.style.height=h+'px'
+ const c=chart.getContext('2d'),dx=(w-64)/34,x=t=>54+dx*(t-.5),y=v=>16+(30-v)*14
+ c.scale(d,d); c.font='12px Consolas, monospace'
+ function line(a,b,u,v,color,size=1){c.beginPath();c.moveTo(a,b);c.lineTo(u,v);c.strokeStyle=color;c.lineWidth=size;c.stroke()}
+ for(let v=22;v<=30;v+=2){
+  c.fillStyle='#4e6569';c.fillText(v+' Y',4,y(v)+4)
+  line(54,y(v),w-10,y(v),'#dfe7e1')
+ }
+ let last
+ for(const t of data.ticks){
+  const i=t.tick,f=frames.get(i),hh=f?f.heights:[t.positions.runner[1]]
+  for(const [k,j] of roomIds.entries()){
+   c.fillStyle=color(t,j);c.fillRect(x(i)-dx/2,149+k*25,dx-1,18)
+   if(i===1){c.fillStyle='#102f35';c.fillText(j,4,162+k*25)}
+  }
+  for(const [k,v] of hh.entries()){
+   const a=x(i)+dx*((k+0.5)/hh.length-.5),b=y(v)
+   c.setLineDash(!f?[3,4]:[])
+   if(last)line(...last,a,b,'#173e45',1.8)
+   c.setLineDash([])
+   if(f){c.beginPath();c.arc(a,b,dx<13?1.5:2.6,0,Math.PI*2);c.fillStyle='#007767';c.fill()}
+   last=[a,b]
+  }
+ }
+ c.textAlign='center'
+ for(const i of (w<460?[1,12,23,31,34]:[1,3,5,8,12,15,18,22,24,26,29,31,34])){
+  c.fillStyle='#4e6569';c.fillText(i,x(i),215)
+ }
+ const i=+range.value,a=x(i),b=y(data.ticks[i-1].positions.runner[1])
+ line(a,2,a,197,'#ae411b',2)
+ c.beginPath();c.arc(a,b,5,0,Math.PI*2);c.fillStyle='#ae411b';c.fill();c.strokeStyle='white';c.stroke()
+}
+const table=(fields,rows)=>'<table><thead><tr>'+fields.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>'
+const stat=(label,v)=>'<div><label>'+label+'</label><strong>'+v+'</strong></div>'
+const hex=v=>'0x'+v.toString(16).toUpperCase()
+function show(n){
+ range.value=n
+ const i=+range.value,t=data.ticks[i-1],f=frames.get(i)
+ el('tick').value='Tick '+String(i).padStart(2,'0')+' / 34'
+ el('prev').disabled=i===1;el('next').disabled=i===34
+ for(const b of document.querySelectorAll('nav button')) b.setAttribute('aria-pressed',+b.value===i)
+ el('story').textContent=notes[i]||(f?'The runner advances through three substeps.':'Only streaming and placement advance on this tick. The runner holds its previous position.')
+ el('motion').innerHTML=stat('Feet Y',t.positions.runner[1].toFixed(3))+stat('Flags',f?hex(f.flags):'—')+stat('Landing',f?f.landing:'—')
+ el('casts').innerHTML=f?table(['Return PC','Limit','Winner','Hit t'],f.solids.map(q=>
+ '<tr class="'+(q.limit<1?'retry':'')+'"><td>'+q.pc+'</td><td>'+q.limit.toFixed(4)+'</td><td class="'+(q.hit?'win':'')+'">'+q.winner+'</td><td>'+(q.hit?q.hit[0].toFixed(4):'—')+'</td></tr>'))+
+ '<small>'+f.samples+' dry samples. Amber rows retain the previous hit limit. Static actors use room / record index.</small>':'<p>No controller queries on this tick.</p>'
+ el('stats').innerHTML=stat('Active statics',t.replaced)+stat('Links',t.links)+stat('Eye X',t.eye_x.toFixed(1))
+ el('resources').innerHTML=table(['Room','Flags','Terrain slot'],roomIds.map(j=>'<tr><td>'+j+'</td><td>'+hex(t.rooms[j].flags)+'</td><td>'+(t.rooms[j].slot??'—')+'</td></tr>'))+
+ table(['Shared source','Slot','Refs'],['1cca51ee','b3989c3d'].map(key=>'<tr><td>'+key+'</td><td>'+(t.sources[key]?.slot??'—')+'</td><td>'+(t.sources[key]?.refs??'—')+'</td></tr>'))
+ el('members').innerHTML=roomIds.map(j=>'<p><b>'+j+'</b> &nbsp; '+(t.order[j].join(' · ')||'Empty')+'</p>').join('')
+ draw()
+}
+for(const b of document.querySelectorAll('nav button'))b.onclick=()=>show(b.value)
+el('prev').onclick=()=>show(+range.value-1)
+el('next').onclick=()=>show(+range.value+1)
+range.oninput=()=>show(range.value)
+chart.onclick=e=>show(1+Math.floor(34*(e.offsetX-54)/(chart.clientWidth-64)))
+window.addEventListener('resize',draw)
+show(23)
+</script>
+</html>

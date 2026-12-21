@@ -1,0 +1,32 @@
+!!VP1.1
+# Input 0 world position, 2 vertex illumination, TEX0 transformed UVs.
+# Row vectors, PS2 view, projection with the Xbox viewport folded in.
+MUL R0, v[0].xxxx, c[4];
+MAD R0, v[0].yyyy, c[5], R0;
+MAD R0, v[0].zzzz, c[6], R0;
+ADD R0, R0, c[7];
+MUL R2, R0.xxxx, c[8];
+MAD R2, R0.yyyy, c[9], R2;
+MAD R2, R0.zzzz, c[10], R2;
+MAD R2, R0.wwww, c[11], R2;
+# The NV2A program supplies window coordinates. As in the zone walk
+# renderer, divide xyz by clip w and leave w for texture interpolation.
+RCP R3.x, R2.w;
+MUL o[HPOS].xyz, R2, R3.xxxx;
+MOV o[HPOS].w, R2.w;
+# lerp(fog, texture * light * material, visibility)
+MAD R1, R0.zzzz, c[15].xxxx, c[15].yyyy;
+MAX R1, R1, c[15].zzzz;
+MIN R1, R1, c[15].wwww;
+ADD R3, -R1, c[15].wwww;
+# c16.w is one for multiplicative world detail and zero otherwise.
+# At full fog the detail must leave the already fogged base untouched.
+MUL R5, R3, c[16];
+MOV o[COL1], R5;
+ADD R4, v[2], c[17];
+MIN R4, R4, c[15].wwww;
+MUL R4, R4, c[14];
+MUL o[COL0].xyz, R4, R1;
+MAD o[COL0].w, -R5.wwww, R4.wwww, R4.wwww;
+MOV o[TEX0], v[TEX0];
+END

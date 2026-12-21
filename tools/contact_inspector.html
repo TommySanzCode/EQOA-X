@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collision study · LAVASTM 206</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101820;color:#edf4f4;font:15px/1.48 system-ui,sans-serif}
+main{max-width:1150px;margin:auto;padding:26px 24px}header,nav,.row,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{justify-content:space-between}h1{font-size:clamp(24px,3vw,36px);font-weight:580;letter-spacing:-.035em;margin:4px 0}
+small,footer,.sub{color:#a5bac5}small,b,output{font:13px/1.6 ui-monospace,Consolas,monospace}small{letter-spacing:.08em}
+nav{margin:18px 0}button{color:#d5e3e5;border:1px solid #455762;font:inherit;background:#17252e;padding:8px 14px;cursor:pointer;border-radius:5px}
+button:hover{border-color:#81e1ce}button[aria-pressed=true]{background:#8be4ca;color:#122d2b;border-color:transparent}
+section{display:grid;grid-template-columns:1.7fr 1fr;gap:20px}article,aside{border:1px solid #364754;background:#16232c;border-radius:8px;overflow:hidden}
+canvas{width:100%;display:block}aside{padding:22px}h2{font-size:21px;margin:8px 0}#chart{margin:14px 0}
+#map{aspect-ratio:1.24}#chart{aspect-ratio:3.5}input{flex:1;min-width:100px;accent-color:#8be4ca}
+.line{padding:14px 18px;border-top:1px solid #384b55}#summary{color:#b6c9ce;min-height:64px}b,output{color:#8be4ca;font-size:14px}
+dl{margin:15px 0 0;display:grid;grid-template-columns:auto 1fr;gap:10px 0}dd{margin:0;text-align:right;font:14px/1.5 Consolas,monospace}dt{color:#aabfc8}
+footer{margin:16px 0;font-size:13px}.key{display:inline-block;width:16px;height:3px;vertical-align:middle;margin-right:6px}
+@media(min-width:851px){#map{height:clamp(345px,calc(100vh - 352px),550px)}}
+@media(max-width:850px){section{grid-template-columns:1fr}aside{padding:16px}main{padding:16px 12px}button{font-size:14px;padding:7px 10px}nav{gap:6px}}
+</style>
+<main>
+<header><div><small>FRONTIERS &nbsp; / &nbsp; LAVASTM &nbsp; / &nbsp; ROOM 206</small><h1>Collision &amp; movement</h1></div>
+<small>1,096 TRIANGLES · ZONE 0</small></header>
+<nav aria-label="Recorded tests"><button>Forward run</button><button>West wall</button><button>East wall</button><button>Lower floor</button><button>Clear step</button></nav>
+<section><article><canvas id="map" aria-label="Top view of floor triangles, wall cross sections and probe position"></canvas>
+<div class="line row"><button id="prev" aria-label="Previous sample">−</button><input type="range" aria-label="Sample" min="0" max="55" value="55" id="step"><button id="next" aria-label="Next sample">+</button><output id="counter"></output></div>
+<div class="line row"><span><i class="key" style="background:#92a9b6"></i>Wall slice</span><span><i class="key" style="background:#8be4ca"></i>Travel</span><span><i class="key" style="background:#ffbd70"></i>Contact</span></div></article>
+<aside><small id="label"></small><h2 id="title"></h2><div id="summary"></div><canvas id="chart" aria-label="Vertical position or selected probe travel"></canvas><dl id="stats"></dl></aside></section>
+<footer><span>Controlled inputs · One resident collision mesh · Host arithmetic</span><span>Top view · +X right / +Z up · Walls at Y = 23.8875</span></footer>
+</main>
+<script>
+const data=/*data*/null, by=id=>document.getElementById(id), step=by('step'), buttons=[...document.querySelectorAll('nav button')];
+const mint='#8be4ca',orange='#ffbd70', ink='#a9bec8', fmt=v=>v.toFixed(4), coords=v=>v.map(fmt).join('  ');
+let mode=0;
+function drawing(id){
+ const el=by(id),w=el.clientWidth,h=el.clientHeight,d=window.devicePixelRatio||1;
+ el.width=w*d;el.height=h*d;
+ const c=el.getContext('2d');c.scale(d,d);c.font='12px Consolas, monospace';c.lineJoin='round';c.lineCap='round';
+ function line(points,color,width=1,fill=null){
+  c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));
+  if(fill){c.fillStyle=fill;c.fill()}c.strokeStyle=color;c.lineWidth=width;c.stroke()
+ }
+ function dot([x,y],r,color,fill=color){
+  c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=fill;c.fill();c.strokeStyle=color;c.lineWidth=2;c.stroke()
+ }
+ function text(s,x,y,color=ink){c.fillStyle=color;c.fillText(s,x,y)}
+ return {c,w,h,line,dot,text}
+}
+function render(){
+ const i=Number(step.value),item=data.path[i],move=data.moves[[0,1,4,3,0][mode]],probe=mode?move.contacts[i]:null;
+ const {c,w,h,line,dot,text}=drawing('map'),scale=Math.min(w/25,h/20);
+ const xy=([x,y,z])=>[w/2+(x-5435)*scale,h/2-(z-5300)*scale];
+ c.fillStyle='#101c26';c.fillRect(0,0,w,h);
+ for(const tri of data.mesh){
+  const verts=tri.slice(0,3), ys=verts.map(v=>v[1]);
+  if(Math.max(...ys)<23 && Math.min(...ys)>21.8){
+    const vs=verts.map(xy);line([...vs,vs[0]],'#344e60',1,ys[0]>22.6?'#243d4b':'#1c303e')
+  }
+ }
+ for(let x=5410;x<5460;x+=5){
+  const px=xy([x,0,5300])[0];line([[px,0],[px,h]],'#57708055');if(px>36 && px<w-36)text(x,px+4,h-9)
+ }
+ for(let z=5290;z<5315;z+=5){
+  const py=xy([5435,0,z])[1];line([[0,py],[w,py]],'#57708055');if(py>16 && py<=h)text(z,8,py-5)
+ }
+ for(const tri of data.mesh){
+  const cut=[];
+  for(let k=0;k<3;k++){
+   const a=tri[k],b=tri[(k+1)%3],y=23.8875;
+   if((a[1]<y)!=(b[1]<y))cut.push(xy(a.map((v,j)=>v+(b[j]-v)*(y-a[1])/(b[1]-a[1]))))
+  }
+  if(cut.length===2)line(cut,'#92a9b6',2)
+ }
+ const first=xy(data.start),chart=drawing('chart');
+ let rows=[];
+ if(!mode){
+  const [ms,p,speed,flags]=item, path=data.path.map(v=>xy(v[1]));
+  line([first,...path],'#639d92',1);line([first,...path.slice(0,i+1)],mint,3);
+  for(const j of [6,13,20,27,34,41,48,55])dot(path[j],2,j<=i?mint:ink);
+  dot(path[i],.6*scale,mint,'#8be4ca22');dot(path[i],3,mint);
+  by('label').textContent='VIWalkControl · 008a10b8';
+  by('title').textContent=ms.toLocaleString('en-US')+' ms of 1,600 ms';
+  by('summary').textContent='Eight run inputs cross a floor drop of 0.21875 units. The circle marks the horizontal extent of the probe at each substep.';
+  const trace=data.path.map(([t,v])=>[8+(chart.w-16)*t/1600,26+(22.69-v[1])*(chart.h-40)/.22]);
+  chart.line(trace,ink,1);chart.line(trace.slice(0,i+1),mint,2);chart.dot(trace[i],3,orange);chart.text('Feet Y',6,12);
+  rows=[['Feet X',fmt(p[0])],['Feet Y',fmt(p[1])],['Feet Z',fmt(p[2])],['Velocity Z',fmt(speed)],['Flags','0x'+flags.toString(16)],['Frame-end slot','3 · both layers']];
+ }else{
+  const a=probe.start,b=probe.end,hit=probe.hit,t=hit?hit.fraction:1,center=a.map((v,k)=>v+(b[k]-v)*t);
+  c.setLineDash([4,5]);line([first,xy(move.target)],ink,2);c.setLineDash([]);
+  if(hit){
+    const tri=data.mesh[hit.index].slice(0,3).map(xy);line([...tri,tri[0]],orange,1.5,'#ffbd7022');
+    line([xy(center),xy(center.map((v,j)=>v+hit.normal[j]*1.5))],orange,3)
+  }
+  line([first,xy(a),xy(center)],mint,3);dot(xy(center),probe.radius*scale,hit?orange:mint,'#8be4ca24');dot(xy(center),3,mint);
+  by('label').textContent='VIWalkControl · 008a2a78';
+  by('title').textContent=(a[1]===b[1]?'Horizontal':a[1]>b[1]?'Floor':'Ceiling')+' sweep';
+  by('summary').textContent=hit?'The highlighted triangle supplies the earliest contact. The dashed line marks the requested displacement.':'No earlier contact replaced the endpoint. The dashed line marks the requested displacement.';
+  const y=chart.h*.56;chart.line([[8,y],[chart.w-8,y]],'#506876',5);chart.line([[8,y],[8+t*(chart.w-16),y]],mint,5);chart.dot([8+t*(chart.w-16),y],4,hit?orange:mint);
+  chart.text('Travel fraction',6,15);chart.text(fmt(t),chart.w-57,15,hit?orange:mint);
+  rows=[['Triangle',hit?hit.index:'None'],['Group / strip',hit?hit.group+' / '+hit.strip:'—'],['Normal',hit?coords(hit.normal):'—'],['Radius',fmt(probe.radius)],['Final feet X',fmt(move.result[0])],['Final feet Z',fmt(move.result[2])]];
+ }
+ dot(first,3,'#fff');text('Start',first[0]+8,first[1]+18,'#fff');
+ by('counter').textContent=(i+1)+' / '+(+step.max+1);
+ by('stats').innerHTML=rows.map(([a,b])=>'<dt>'+a+'</dt><dd>'+b+'</dd>').join('');
+}
+function select(k){
+ mode=k;buttons.forEach((b,i)=>b.setAttribute('aria-pressed',k===i));
+ step.max=k?data.moves[[0,1,4,3,0][k]].contacts.length-1:55;step.value=k?0:55;render()
+}
+buttons.forEach((b,i)=>b.onclick=()=>select(i));
+by('prev').onclick=()=>{step.stepDown();render()};by('next').onclick=()=>{step.stepUp();render()};
+step.oninput=render;window.onresize=render;select(0);
+</script></html>

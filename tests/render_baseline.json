@@ -1,0 +1,19 @@
+{
+  "scope": "2026-12-16 host regression only. Raw PACKED streams and decompressed PNG scanlines including filter bytes.",
+  "sha256": {
+    "frame_0000.png": "07ab6aa423d5fa25973489a023b29f26a73f60eea24f012aaa0db4577431da68",
+    "frame_0125.png": "f196e3ad0ca7040cc9f34012e6356f020be15fa4dc82d4e783665c0b435c6fc8",
+    "frame_1625.png": "ece6d3f0e1f3085be9a6690eba3051c61fd52bd9f0832829ceb3ce20880655be",
+    "frame_1875.png": "c88a88b0cecdf3b6ea9883630309c37d4b5eee4d491736f75f1f507efb5ebe43",
+    "frame_3125.png": "4ae29675b09513c99478610f0b9a94e20fbdcd795ac1d61ab641edfd49486c8d",
+    "frame_4100.png": "e492341ed105d90616a9c20296247fc95be32123c4af65c21d8d820b97b341ea",
+    "frame_4500.png": "4b21950e6e9ae43f08ad221ae9322b28c140f12e6d818251f03170a6b7e5d744",
+    "frame_4950.png": "af321f5b8801661163f9670ffa5ce1f77acb47a8d26188d2d70649b77474455f",
+    "frame_5350.png": "b17a1617a7b3092a6e98d0606027f9ca782b512ab55d7e0678dafcd49e795264",
+    "path1.bin": "2c3cffab3983919be61020da05a22c63d3a992616ed0d8e79c56fd7e58b9a3ae",
+    "room_detail.bin": "12384c814e978b88d5168d35df3a724d29b9310529806bbd9070fade91457aa0",
+    "room_detail.png": "0e67119bd6a827f377a5e707d9233e4f23e15007b3ef83aecca5638bb5b3bb6c",
+    "room_overview.bin": "4af43589de4828ffb66fced40431c7e4bab4c80ad808859d2a8c0d52a231a731",
+    "room_overview.png": "212f6e02102d126e4851259469936c43649f66abf0f2ff9fe588c21014fbf006"
+  }
+}

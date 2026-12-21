@@ -1,0 +1,10 @@
+/build/
+/dist/
+/obj-*/
+/references/
+/vendor/
+/content/
+/actor/generated/
+/host/target/
+/host/local/
+__pycache__/

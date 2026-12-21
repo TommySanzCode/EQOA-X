@@ -1,0 +1,171 @@
+"""Derive an Xbox viewer from pinned official nxdk samples and decoded fixtures.
+
+Writes only this project. Never changes SDK tracked files or source asset JSON.
+"""
+from pathlib import Path
+import hashlib
+import json
+import shutil
+import struct
+import subprocess
+
+HERE=Path(__file__).resolve().parent
+ROOT=HERE.parents[1]
+SDK=ROOT/'vendor/nxdk'
+REVISION='29638d0b001f179b73c3513489af10ddc2986216'
+
+
+def h(data):return hashlib.sha256(data).hexdigest()
+
+
+def f32(v):
+    v=struct.unpack('<f',struct.pack('<f',v))[0]
+    s=format(v,'.9g')
+    if '.' not in s and 'e' not in s.lower():s+='.0'
+    return s+'f'
+
+
+def main():
+    assert subprocess.check_output(['git','-C',str(SDK),'rev-parse','HEAD'],text=True).strip()==REVISION
+    sample=SDK/'samples/mesh'
+    upstream={}
+    for name in ['main.c','math3d.c','math3d.h','vs.vs.cg','ps.ps.cg']:
+        data=(sample/name).read_bytes();upstream[name]={'sha256':h(data),'source':str(sample/name),'modified':name=='main.c'}
+        if name!='main.c':(HERE/name).write_bytes(data)
+    licenses=HERE/'upstream_licenses';licenses.mkdir(exist_ok=True)
+    for path in (SDK/'LICENSES').glob('*.txt'):shutil.copy2(path,licenses/path.name)
+    fixture_manifest=json.loads((HERE.parent/'viewer/data/manifest.json').read_text())
+    lines=['/* Generated source coordinates from user-provided Frontiers assets. */',
+        '/* No textures, skinning, hierarchy transforms or source vertex colors. */',
+        'typedef struct { const char *name; const Vertex *vertices; const uint32_t *indices; uint32_t vertex_count, index_words, triangle_count; float center[3], span; } EqoaMesh;',
+        '_Static_assert(sizeof(Vertex)==32, "expected position/normal/UV vertex layout");']
+    descriptors=[];metadata=[]
+    blobs=HERE/'generated_blobs';blobs.mkdir(exist_ok=True)
+    for ordinal,info in enumerate(fixture_manifest['meshes']):
+        path=Path(info['source_json']);assert h(path.read_bytes())==info['source_json_sha256']
+        doc=json.loads(path.read_text());mesh=next(m for m in doc['meshes'] if m['object_offset']==info['object_offset'])
+        assert mesh['payload_sha256']==info['source_payload_sha256']
+        flat=[i for t in mesh['triangles'] for i in t['indices']]
+        assert len(flat)%2==0 and max(flat)<65536 and max(flat)<len(mesh['vertices'])
+        packed=[flat[i]|(flat[i+1]<<16) for i in range(0,len(flat),2)]
+        vertex_blob=bytearray();lines.append(f'static const Vertex eqoa_vertices_{ordinal}[] = {{')
+        for v in mesh['vertices']:
+            values=v['position']+v['normal']+v['uv']
+            vertex_blob+=struct.pack('<8f',*values)
+            lines.append('    {{'+','.join(f32(x) for x in values[:3])+'},{'+','.join(f32(x) for x in values[3:6])+'},{'+','.join(f32(x) for x in values[6:])+'}},')
+        lines+=['};',f'static const uint32_t eqoa_indices_{ordinal}[] = {{']
+        for start in range(0,len(packed),8):lines.append('    '+','.join(f'0x{x:08x}' for x in packed[start:start+8])+',')
+        lines.append('};')
+        center=[(a+b)/2 for a,b in zip(mesh['bounds_min'],mesh['bounds_max'])]
+        span=max(b-a for a,b in zip(mesh['bounds_min'],mesh['bounds_max']))
+        descriptors.append('    {"'+info['label']+'",eqoa_vertices_'+str(ordinal)+',eqoa_indices_'+str(ordinal)+','+
+            ','.join(str(x) for x in [len(mesh['vertices']),len(packed),len(mesh['triangles'])])+',{' + ','.join(f32(x) for x in center)+'},'+f32(span)+'},')
+        index_blob=struct.pack('<'+'I'*len(packed),*packed)
+        (blobs/f'mesh{ordinal}.vertices.bin').write_bytes(vertex_blob)
+        (blobs/f'mesh{ordinal}.indices.bin').write_bytes(index_blob)
+        metadata.append({**info,'vertex_layout':'8 little-endian float32: source position XYZ, normal XYZ, UV',
+            'gpu_index_layout':'two unsigned16 indices per uint32, low half first',
+            'index_words':len(packed),'vertex_blob_sha256':h(vertex_blob),'index_blob_sha256':h(index_blob),
+            'display_center':center,'display_scale':180/span,'skinning_applied':False})
+    lines+=['static const EqoaMesh eqoa_meshes[] = {',*descriptors,'};',
+        '#define EQOA_MESH_COUNT (sizeof(eqoa_meshes)/sizeof(eqoa_meshes[0]))',
+        '#define EQOA_MAX_VERTICES '+str(max(m['vertices'] for m in metadata))]
+    (HERE/'meshes.h').write_text('\n'.join(lines)+'\n',encoding='utf-8')
+    # Own neutral checker texture, unrelated to the game's surface resources.
+    pixels=[]
+    for y in range(16):
+        for x in range(16):
+            v=230 if ((x//4+y//4)&1)==0 else 150
+            pixels.extend([v,v,v,255])
+    (HERE/'texture.h').write_text('/* New diagnostic checker; not a Frontiers texture. */\nconst unsigned int texture_width=16,texture_height=16;\nconst unsigned char texture_rgba[]={\n'+
+        '\n'.join(','.join(str(x) for x in pixels[i:i+32])+',' for i in range(0,len(pixels),32))+'\n};\n',encoding='utf-8')
+    source=(sample/'main.c').read_text()
+    def change(old,new):
+        nonlocal source
+        assert source.count(old)==1,(old,source.count(old))
+        source=source.replace(old,new)
+    change(' * using pbkit. Based on the pbkit demo sources.',' * using pbkit. Based on the pbkit demo sources.\n * Modified for a Frontiers decoded-source geometry viewer.\n * Pinned upstream provenance is recorded in provenance.json; original notices retained.')
+    change('#include "math3d.h"','#include "math3d.h"\n#include <SDL.h>')
+    change('#include "verts.h"','#include "meshes.h"')
+    change('static uint32_t  num_indices;','static uint32_t  num_indices;\nstatic const uint32_t *indices;\nstatic unsigned selected_mesh;\nstatic SDL_GameController *gamepad;\nstatic int autorotate=1;')
+    change('VECTOR v_cam_loc     = {  0,   0, 165,  1 };','VECTOR v_cam_loc     = {  0,   0, 220,  1 };')
+    change('float light_ambient  = 0.125f;','float light_ambient  = 0.45f;')
+    change('static void draw_arrays(unsigned int mode, int start, int count);','static void select_mesh(unsigned index);\nstatic void process_controls(float elapsed);')
+    change('    int       i, status;','    int       i, status;\n    int       previous_tick;')
+    change('    XVideoSetMode(640, 480, 32, REFRESH_DEFAULT);','    XVideoSetMode(640, 480, 32, REFRESH_DEFAULT);\n    if (SDL_Init(SDL_INIT_GAMECONTROLLER)!=0) {\n        debugPrint("Controller init failed: %s\\n",SDL_GetError());\n        Sleep(3000);\n        return 1;\n    }')
+    change('    alloc_vertices = MmAllocateContiguousMemoryEx(sizeof(vertices), 0, MAXRAM, 0, PAGE_READWRITE | PAGE_WRITECOMBINE);\n    memcpy(alloc_vertices, vertices, sizeof(vertices));\n    num_vertices = sizeof(vertices)/sizeof(vertices[0]);\n    num_indices = sizeof(indices)/sizeof(indices[0]);',
+        '    alloc_vertices = MmAllocateContiguousMemoryEx(EQOA_MAX_VERTICES*sizeof(Vertex), 0, MAXRAM, 0, PAGE_READWRITE | PAGE_WRITECOMBINE);\n    if (!alloc_vertices || !texture.addr) { debugPrint("GPU buffer allocation failed\\n"); Sleep(3000); pb_kill(); SDL_Quit(); return 1; }\n    select_mesh(0);')
+    change('    start = now = last = GetTickCount();','    start = now = last = previous_tick = GetTickCount();')
+    change('    while(1) {\n        pb_wait_for_vbl();','    while(1) {\n        int current_tick=GetTickCount();\n        float elapsed=(current_tick-previous_tick)/1000.0f;\n        if (elapsed>0.1f) elapsed=0.1f;\n        previous_tick=current_tick;\n        process_controls(elapsed);\n        create_world_view(m_view, v_cam_loc, v_cam_rot);\n        pb_wait_for_vbl();')
+    change('        v_obj_rot[0] = (float)((now-start))/1000.0f * M_PI * -0.25f;','        if (autorotate) v_obj_rot[1] += elapsed*0.35f;')
+    change('        pb_print("Mesh Demo\\n");','        pb_print("Frontiers - decoded source mesh\\n");\n        pb_print("%s: %u vertices / %u triangles\\n",eqoa_meshes[selected_mesh].name,num_vertices,eqoa_meshes[selected_mesh].triangle_count);\n        pb_print("A: mesh  X: auto  Y: reset\\n");\n        pb_print("Left stick: orbit  Right Y: zoom\\n");\n        pb_print("Checker/lighting diagnostic; no skinning\\n");')
+    change('    memcpy(texture.addr, texture_rgba, sizeof(texture_rgba));','    if (texture.addr) memcpy(texture.addr, texture_rgba, sizeof(texture_rgba));')
+    source+='''
+/* New viewer-only normalization and controller selection. No game lifecycle. */
+static void select_mesh(unsigned index)
+{
+    const EqoaMesh *mesh=&eqoa_meshes[index%EQOA_MESH_COUNT];
+    while (pb_busy()) { }
+    selected_mesh=index%EQOA_MESH_COUNT;
+    Vertex *target=(Vertex*)alloc_vertices;
+    memcpy(target,mesh->vertices,mesh->vertex_count*sizeof(Vertex));
+    for (unsigned i=0;i<mesh->vertex_count;i++)
+        for (unsigned a=0;a<3;a++) target[i].pos[a]=(target[i].pos[a]-mesh->center[a])*180.0f/mesh->span;
+    indices=mesh->indices;
+    num_vertices=mesh->vertex_count;
+    num_indices=mesh->index_words;
+    v_obj_rot[0]=0;v_obj_rot[1]=0.5f;v_obj_rot[2]=0;v_cam_loc[2]=220;
+    v_light_color[0]=selected_mesh?1.0f:0.45f;
+    v_light_color[1]=selected_mesh?0.72f:0.9f;
+    v_light_color[2]=selected_mesh?0.4f:0.92f;
+}
+
+static float stick_axis(Sint16 value)
+{
+    if (value>-6000 && value<6000) return 0;
+    return value/32768.0f;
+}
+
+static void process_controls(float elapsed)
+{
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        if (event.type==SDL_CONTROLLERDEVICEADDED && !gamepad)
+            gamepad=SDL_GameControllerOpen(event.cdevice.which);
+        else if (event.type==SDL_CONTROLLERDEVICEREMOVED && gamepad &&
+                 gamepad==SDL_GameControllerFromInstanceID(event.cdevice.which)) {
+            SDL_GameControllerClose(gamepad);gamepad=NULL;
+        }
+        else if (event.type==SDL_CONTROLLERBUTTONDOWN) {
+            if (event.cbutton.button==SDL_CONTROLLER_BUTTON_A) select_mesh(selected_mesh+1);
+            if (event.cbutton.button==SDL_CONTROLLER_BUTTON_X) autorotate=!autorotate;
+            if (event.cbutton.button==SDL_CONTROLLER_BUTTON_Y) select_mesh(selected_mesh);
+        }
+    }
+    if (!gamepad) return;
+    SDL_GameControllerUpdate();
+    float x=stick_axis(SDL_GameControllerGetAxis(gamepad,SDL_CONTROLLER_AXIS_LEFTX));
+    float y=stick_axis(SDL_GameControllerGetAxis(gamepad,SDL_CONTROLLER_AXIS_LEFTY));
+    float zoom=stick_axis(SDL_GameControllerGetAxis(gamepad,SDL_CONTROLLER_AXIS_RIGHTY));
+    if (x!=0 || y!=0) autorotate=0;
+    v_obj_rot[1]+=x*elapsed*1.8f;
+    v_obj_rot[0]+=y*elapsed*1.8f;
+    if (v_obj_rot[0]>1.4f) v_obj_rot[0]=1.4f;
+    if (v_obj_rot[0]<-1.4f) v_obj_rot[0]=-1.4f;
+    v_cam_loc[2]+=zoom*elapsed*120.0f;
+    if (v_cam_loc[2]<180) v_cam_loc[2]=180;
+    if (v_cam_loc[2]>450) v_cam_loc[2]=450;
+}
+'''
+    (HERE/'main.c').write_text(source,encoding='utf-8')
+    provenance={'sdk_repository':'https://github.com/XboxDev/nxdk','sdk_revision':REVISION,
+        'upstream_files':upstream,'controller_api_reference':'samples/sdl_gamecontroller/main.c',
+        'meshes':metadata,'source_mesh_coordinates_stored':True,'runtime_display_normalization_only':True,
+        'source_textures_used':False,'diagnostic_checker_generated':True,'skinning_applied':False,
+        'runtime_tested':False,'main_sha256':h((HERE/'main.c').read_bytes()),
+        'generated_header_sha256':h((HERE/'meshes.h').read_bytes())}
+    (HERE/'provenance.json').write_text(json.dumps(provenance,indent=2)+'\n',encoding='utf-8')
+    print(json.dumps({'mesh_count':len(metadata),'vertices':sum(m['vertices'] for m in metadata),'triangles':sum(m['triangles'] for m in metadata)}))
+
+
+if __name__=='__main__':main()

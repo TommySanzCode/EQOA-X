@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Frontiers · Xbox screens · 08a and 08b</title>
+<style>
+:root { color-scheme:dark; --gold:#f0cc90; --muted:#b6c7c2; --line:#364542 }
+* { box-sizing:border-box }
+body { margin:0; color:#f2f1e8; background:#0e1718; font:1rem/1.55 "Segoe UI",sans-serif }
+main { width:min(1304px,94%); margin:auto; padding:clamp(26px,4vw,64px) 0 }
+h1,h2 { font:normal clamp(2rem,4vw,3.4rem)/1.1 Georgia,serif; margin:.25em 0 }
+h2 { font-size:clamp(1.55rem,3vw,2rem) }
+p { margin:0 0 1rem; color:var(--muted) }
+small,figcaption { font-size:.8rem; color:var(--gold); text-transform:uppercase; font-weight:600; letter-spacing:.11em }
+a { color:var(--gold); text-underline-offset:4px; text-decoration-thickness:1px }
+a:hover { color:#fff }
+a:focus-visible { outline:3px solid #8cd3c2; outline-offset:4px }
+nav,.heading { display:flex; gap:.4rem 1.5rem; flex-wrap:wrap; align-items:center }
+nav { font-size:.95rem }
+section { margin-top:2.2rem; padding-top:1.1rem; border-top:1px solid var(--line) }
+.heading { justify-content:space-between; margin-bottom:.5rem }
+.heading a { font-size:.9rem; white-space:nowrap }
+.pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px }
+figure { margin:0 }
+figcaption { margin:0 0 .55rem; color:var(--muted) }
+figure+figure figcaption { color:var(--gold) }
+figure a,img { display:block; width:100%; height:auto }
+img { outline:1px solid var(--line) }
+a:hover img { outline-color:var(--gold) }
+@media(max-width:760px) {
+  main { width:min(640px,92%) }
+  .pair { grid-template-columns:1fr }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<small>EverQuest Online Adventures · Frontiers / Original Xbox</small>
+<h1>From connection to world selection</h1>
+<p>Desktop previews with simulated server data. Select a frame to open the original 640 × 480 image.</p>
+<nav aria-label="Screens"><a href="#connection">Connection</a><a href="#login">Login</a><a href="#worlds">World selection</a></nav>
+</header>
+<section id="connection" aria-labelledby="connection-title">
+  <div class="heading">
+    <h2 id="connection-title">Connection</h2>
+    <a href="https://www.youtube.com/watch?v=CqFuuM0bR8c&amp;t=30s" target="_blank" rel="noopener noreferrer">PS2 reference · 0:30 ↗</a>
+  </div>
+  <p>The Xbox Ethernet panel shows the current step while the title menu stays visible.</p>
+  <div class="pair">
+    <figure>
+      <figcaption>Build 08a</figcaption>
+      <a href="runs/boot-focus/lobby08b-before/connect.png" aria-label="Open Connection for Build 08a at original size"><img src="runs/boot-focus/lobby08b-before/connect.png" width="640" height="480" alt="Server connection status over the landscape"></a>
+    </figure>
+    <figure>
+      <figcaption>Build 08b</figcaption>
+      <a href="runs/boot-focus/lobby08b-final/connect.png" aria-label="Open Connection for Build 08b at original size"><img src="runs/boot-focus/lobby08b-final/connect.png" width="640" height="480" alt="Parchment Xbox Ethernet status panel with a B prompt to cancel"></a>
+    </figure>
+  </div>
+</section>
+<section id="login" aria-labelledby="login-title">
+  <div class="heading">
+    <h2 id="login-title">Login</h2>
+    <a href="https://www.youtube.com/watch?v=CqFuuM0bR8c&amp;t=106s" target="_blank" rel="noopener noreferrer">PS2 reference · 1:46 ↗</a>
+  </div>
+  <p>Both views have the sign-in action selected. The new layout places account controls beside the host’s welcome message.</p>
+  <div class="pair">
+    <figure>
+      <figcaption>Build 08a</figcaption>
+      <a href="runs/boot-focus/lobby08b-before/submit.png" aria-label="Open Login for Build 08a at original size"><img src="runs/boot-focus/lobby08b-before/submit.png" width="640" height="480" alt="Account Sign In with Sign in selected"></a>
+    </figure>
+    <figure>
+      <figcaption>Build 08b</figcaption>
+      <a href="runs/boot-focus/lobby08b-final/submit.png" aria-label="Open Login for Build 08b at original size"><img src="runs/boot-focus/lobby08b-final/submit.png" width="640" height="480" alt="Login with Log In selected, Save Account checked and host information on the right"></a>
+    </figure>
+  </div>
+</section>
+<section id="worlds" aria-labelledby="worlds-title">
+  <div class="heading">
+    <h2 id="worlds-title">World selection</h2>
+    <a href="https://www.youtube.com/watch?v=CqFuuM0bR8c&amp;t=195s" target="_blank" rel="noopener noreferrer">PS2 reference · 3:15 ↗</a>
+  </div>
+  <p>World 02 is selected in both views. Ready means the host offered that world.</p>
+  <div class="pair">
+    <figure>
+      <figcaption>Build 08a</figcaption>
+      <a href="runs/boot-focus/lobby08b-before/worlds.png" aria-label="Open World selection for Build 08a at original size"><img src="runs/boot-focus/lobby08b-before/worlds.png" width="640" height="480" alt="Compact World Selection panel over the title art"></a>
+    </figure>
+    <figure>
+      <figcaption>Build 08b</figcaption>
+      <a href="runs/boot-focus/lobby08b-final/worlds.png" aria-label="Open World selection for Build 08b at original size"><img src="runs/boot-focus/lobby08b-final/worlds.png" width="640" height="480" alt="Full Server Selection screen with Name and Status columns"></a>
+    </figure>
+  </div>
+</section>
+</main>
+</body>
+</html>

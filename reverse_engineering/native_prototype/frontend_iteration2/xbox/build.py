@@ -1,0 +1,81 @@
+"""Build integration work in FRT2 only; no target execution or packaging."""
+import hashlib,importlib.util,json,os,struct,subprocess,sys,time
+from pathlib import Path
+sys.dont_write_bytecode=True
+HERE=Path(__file__).resolve().parent
+PROJECT=HERE.parent
+NATIVE=PROJECT.parent
+ROOT=NATIVE.parent
+SDK=ROOT/'vendor/nxdk'
+sys.path.insert(0,str(NATIVE/'nxdk_build'))
+from build_sample import short_posix,REVISION
+spec=importlib.util.spec_from_file_location('sealed_frt1_builder',NATIVE/'frontend_runtime/xbox/build.py')
+baseline=importlib.util.module_from_spec(spec);spec.loader.exec_module(baseline)
+units={name:name+'.cpp' for name in ('main','xbox_pad','audio_output','presentation','storage','movie_player','movie_xbox','run_log')}
+units.update({name:'../native/'+name+'.cpp' for name in ('options','options_blob','storage_io','memory_error','fade','gs_math','ui_audio','ui_music','ui_geometry','renderer','runtime','startup','eula','startup_assets','controller_startup','movie_decoder','movie_stream')})
+units['assets']='../assets/assets.cpp'
+units['startup_textures']='../native/startup_textures.cpp'
+units['title_animation']='../../front_end_fidelity/native/title_animation.cpp'
+units['pss_packet']='../movie_source/pss_packet.cpp'
+units['ipu_color']='../movie_source/color_evidence/ipu_color.cpp'
+units['movie_audio']='../movie_source/audio_evidence/movie_audio.cpp'
+for name in ('alloc','header','decode','slice','motion_comp','idct','cpu_accel','cpu_state'):
+    units['mpeg2_'+name]='../movie_source/decoder_vendor/libmpeg2-0.5.1/libmpeg2/'+name+'.c'
+libs=('lib/libSDL2.lib','lib/libpbkit.lib','lib/nxdk_usb.lib','lib/xboxkrnl/libxboxkrnl.lib',
+      'lib/libpdclib.lib','lib/libwinapi.lib','lib/libnxdk_hal.lib','lib/libnxdk.lib','lib/libxboxrt.lib')
+def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+def write(name,data):(HERE/name).write_text(json.dumps(data,indent=2)+'\n',encoding='utf-8')
+def preserve():
+    records=baseline.preserved()
+    folder=NATIVE/'frontend_runtime';checkpoint=folder/'runtime_checkpoint.json'
+    records[str(checkpoint)]=sha(checkpoint)
+    for item in json.loads(checkpoint.read_text(encoding='utf-8'))['files']:
+        p=folder/item['path'];digest=sha(p);assert digest==item['sha256'],str(p)
+        records[str(p)]=digest
+    return records
+def source_pins():
+    directories=('native','assets','xbox','movie_source/decoder_config',
+                 'movie_source/decoder_vendor/libmpeg2-0.5.1/include','movie_source/decoder_vendor/libmpeg2-0.5.1/libmpeg2',
+                 'movie_source/color_evidence','movie_source/audio_evidence')
+    pins={str(p.relative_to(PROJECT)):sha(p) for directory in directories
+            for p in (PROJECT/directory).rglob('*')
+            if p.is_file() and p.suffix in ('.cpp','.hpp','.sh','.c','.h') and 'tests' not in p.parts and 'settings' not in p.parts
+            and 'remote_decompiled' not in p.parts and 'libsd_decompiled' not in p.parts}
+    for name in ('pss_packet.cpp','pss_packet.hpp'):pins['movie_source/'+name]=sha(PROJECT/'movie_source'/name)
+    return pins
+before=preserve();archive_pins={p:sha(SDK/p) for p in libs};sources=source_pins()
+(HERE/'translation_units.tsv').write_text(''.join(n+'\t'+p+'\n' for n,p in units.items()),encoding='utf-8',newline='\n')
+env=dict(os.environ);env.update(MSYSTEM='MINGW64',CHERE_INVOKING='1',EQOA_NXDK_DIR=short_posix(SDK),EQOA_LINK_DIR=short_posix(HERE))
+start=time.monotonic()
+result=subprocess.run(['C:/msys64/usr/bin/bash.exe','--login',short_posix(HERE/'build.sh')],env=env,cwd=HERE,capture_output=True,text=True,timeout=180)
+(HERE/'build.log').write_text(result.stdout+result.stderr,encoding='utf-8')
+assert before==preserve(),'Previous sealed artifact changed'
+assert archive_pins=={p:sha(SDK/p) for p in libs},'Existing SDK archive changed'
+report={'status':'linked' if result.returncode==0 else 'failed','build_id':'FRT2-20260911-A',
+        'exit_code':result.returncode,'seconds':round(time.monotonic()-start,3),'source_pins':sources,
+        'sources_unchanged_during_build':sources==source_pins(),'translation_units':units,
+        'sdk_revision':REVISION,'sdk_archives':archive_pins,'preserved_file_count':len(before),
+        'target_executed':False,'emulator_executed':False,'packaged':False}
+write('build_report.json',report)
+if result.returncode:print((result.stdout+result.stderr)[-10000:]);raise SystemExit(result.returncode)
+report['pe']=baseline.pe_summary(HERE/'main.exe')
+xbe=HERE/'bin/default.xbe';assert xbe.read_bytes()[:4]==b'XBEH'
+report['xbe']={'bytes':xbe.stat().st_size,'sha256':sha(xbe)}
+env['PATH']='C:/msys64/mingw64/bin'+os.pathsep+env.get('PATH','')
+objects={};dependencies={}
+for name in units:
+    p=HERE/f'objects/{name}.obj';assert struct.unpack_from('<H',p.read_bytes())[0]==0x14c
+    objects[name]={'bytes':p.stat().st_size,'sha256':sha(p),'machine':'I386'}
+    r=subprocess.run(['C:/msys64/mingw64/bin/llvm-readobj.exe','--file-headers','--sections','--symbols','--relocations',str(p)],env=env,capture_output=True,text=True,check=True)
+    (HERE/f'objects/{name}.readobj.txt').write_text(r.stdout,encoding='utf-8')
+    dependency=(HERE/f'objects/{name}.d').read_text(encoding='utf-8').replace('\\\n',' ').split(': ',1)[1].split()
+    for text in dependency:
+        if text.startswith('/') and len(text)>2 and text[2]=='/':text=text[1]+':'+text[2:]
+        dep=Path(text)
+        if not dep.is_absolute():dep=HERE/dep
+        dep=dep.resolve();dependencies[str(dep)]={'bytes':dep.stat().st_size,'sha256':sha(dep)}
+r=subprocess.run(['C:/msys64/mingw64/bin/llvm-readobj.exe','--file-headers','--sections','--coff-imports',str(HERE/'main.exe')],env=env,capture_output=True,text=True,check=True)
+(HERE/'linked_pe.txt').write_text(r.stdout,encoding='utf-8')
+report['objects']=objects;report['map_sha256']=sha(HERE/'main.map');report['dependency_files']=len(dependencies)
+write('dependencies.json',dependencies);write('build_report.json',report)
+print(json.dumps({k:report[k] for k in ('status','build_id','xbe','sources_unchanged_during_build','preserved_file_count','dependency_files')},indent=2))

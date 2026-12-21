@@ -1,0 +1,8 @@
+main	main.cpp
+xbox_pad	xbox_pad.cpp
+options	../native/options.cpp
+ui_geometry	../native/ui_geometry.cpp
+renderer	../native/renderer.cpp
+runtime	../native/runtime.cpp
+assets	../assets/assets.cpp
+title_animation	../../front_end_fidelity/native/title_animation.cpp

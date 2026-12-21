@@ -1,0 +1,16 @@
+[package]
+name = "net"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+drdp = { path = "../../references/eqoa-rust-client-vanilla/crates/drdp" }
+vi = { path = "../../references/eqoa-rust-client-vanilla/crates/vi" }
+web-time = "1.1"
+des = "0.8"
+aes = "0.8"

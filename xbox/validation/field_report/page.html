@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Frontiers • Original Xbox • Graphics 06f</title>
+<style>__STYLE__</style>
+</head>
+<body>
+<a class="skip" href="#console">Skip to your Xbox reports</a>
+<header><div class="frame">
+<div class="lock"><svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="13" fill="none" stroke="currentColor"/><path d="M18 0l3.7 14.3L36 18l-14.3 3.7L18 36l-3.7-14.3L0 18l14.3-3.7Z" fill="currentColor"/><path d="M18 10l3 8-3 8-3-8Z" fill="#173e36"/></svg><span>Frontiers</span><small>Xbox &nbsp; / &nbsp; 06f</small></div>
+<nav aria-label="Sections"><a href="#frames">Frames</a><a href="#walks">Walks</a><a href="#console">Your Xbox</a></nav>
+</div></header>
+<main class="frame">
+<div class="hero">
+<div>
+<p class="kicker">EverQuest Online Adventures</p>
+<h1>Graphics &amp; <br>frame timing</h1>
+<p>Build 06f gives a late picture one more refresh to appear. Characters can also reuse animation data already in memory.</p>
+<p class="caption">Measured in xemu with 64 MB. Timing on a physical Xbox and visual parity with the PS2 remain open.</p>
+<div class="links"><a class="cta" href="#console">Compare Xbox reports <span aria-hidden="true">↓</span></a><a href="../START-HERE.txt">Install or roll back</a></div>
+</div>
+<figure aria-label="World captures">
+<a class="still" id="original" href="view-15.png" title="Open the 640 × 480 frame"><img src="view-15.png" id="image" alt="Odus camp at dusk" width="640" height="480"></a>
+<figcaption>
+<div><strong aria-live="polite" id="pose">Odus</strong><span class="caption" id="poseDetail">Unedited 640 × 480 capture</span></div>
+<div class="pad"><button id="prev" aria-label="Previous capture">←</button><button id="next" aria-label="Next capture">→</button></div>
+</figcaption>
+</figure>
+</div>
+
+<div class="stats" id="score"></div>
+<p class="caption" id="fingerprint"></p>
+<section id="frames">
+<p class="kicker">01 &nbsp; / &nbsp; Fixed camera tests</p>
+<h2>What reached the display</h2>
+<p class="intro">Two timing rules drew the same scenes in alternating blocks. Each new display address counts once, even when the pixels match. Rates use 60 refreshes so differences in emulator clocks matter less.</p>
+<div class="well">
+<div class="selector"><div role="group" aria-label="Display test"><button id="odus" aria-pressed="true">Odus</button><button id="mix" aria-pressed="false">Six worlds</button></div>
+<label>View <select id="camera"></select></label></div>
+<div class="twocol">
+<div><h3 id="displayTitle">Changes per 60 refreshes</h3><div id="displayBars"></div><p class="caption" id="displayHint"></p></div>
+<div><h3>Long holds per 1,000 refreshes</h3><div id="delayBars"></div><p class="caption">Each refresh beyond two on the same surface counts as one. Lower is better.</p></div>
+</div>
+<div class="line"></div>
+<div class="striphead"><h3 id="windowTitle">Refresh sequence</h3><div class="legend"><span>New</span><span>Repeated</span><span>Third or later</span></div></div>
+<div id="ticks"></div>
+<p class="caption" id="windowNote"></p>
+</div>
+<p class="aside" id="late"></p>
+</section>
+
+<section id="walks">
+<p class="kicker">02 &nbsp; / &nbsp; Live movement</p>
+<h2>Twelve places, six walks each</h2>
+<p class="intro">These are gameplay FPS from a separate recording build. Movement, nearby actors and lighting vary between visits. For a controlled comparison of the timing change, use the fixed cameras above.</p>
+<div class="selector"><div role="group" aria-label="Walking results"><button id="all" aria-pressed="true">All walks</button><button id="aligned" aria-pressed="false">Matched turns</button></div><label>Sort <select id="sort"><option value="world">By world</option><option value="slow">Slowest first</option><option value="gain">Largest gain</option></select></label></div>
+<div class="tablebox"><table class="routes"><caption id="mode" class="caption"></caption><thead><tr><th scope="col">World &amp; zone</th><th class="chart" scope="col">Median FPS &nbsp; / &nbsp; 30 target</th><th scope="col">06e</th><th scope="col">06f</th><th scope="col">≥30</th></tr></thead><tbody id="areas"></tbody></table></div>
+<p id="routeNote" class="caption"></p>
+<details><summary>Crossings, loading pauses and memory</summary><div id="coverage"></div></details>
+<details><summary>Animation reads and display checks</summary><div id="animation"></div></details>
+<details><summary>Disc and packaged client checks</summary><div id="package"></div></details>
+</section>
+
+<section id="console">
+<p class="kicker">03 &nbsp; / &nbsp; Local comparison</p>
+<h2>Check your Xbox</h2>
+<p class="intro">Walk the same path for 45 seconds on each build. Press <kbd>Start</kbd> then <kbd>Back</kbd> in the world. Press <kbd>X</kbd> to save. Copy <code>E:\UDATA\EQOAFX\SESSION.TXT</code> before saving again. Each save replaces the last one.</p>
+<div class="well">
+<div class="twocol files">
+<div><label for="first">First run</label><input id="first" type="file" accept=".txt,text/plain"><p class="caption" id="firstMsg" role="status">Choose a report from build 06 through 06f.</p></div>
+<div><label for="second">Second run <small>optional</small></label><input id="second" type="file" accept=".txt,text/plain"><p class="caption" id="secondMsg" role="status">Use the same route to compare builds.</p></div>
+</div>
+<div class="selector"><span class="caption">Files stay in this page. Nothing is uploaded or saved.</span><button id="clear">Clear reports</button></div>
+<div id="consoleStats" aria-live="polite"></div>
+</div>
+<p class="caption">The game records up to 1,024 recent gameplay intervals. The 99th percentile means 99% of intervals finished within that time. Lower times are better. A pause lasts at least 100 ms.</p>
+</section>
+</main>
+<footer class="frame"><span>Frontiers &nbsp; / &nbsp; Private Xbox test &nbsp; / &nbsp; 06f</span><div><a href="graphics.json">Measurements</a><a href="../SHA256SUMS.txt">Checksums</a></div></footer>
+<script type="application/json" id="evidence">__DATA__</script>
+<script>
+__READER__
+</script>
+<script>
+__APP__
+</script>
+</body>
+</html>

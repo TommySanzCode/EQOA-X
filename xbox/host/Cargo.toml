@@ -1,0 +1,21 @@
+[package]
+name = "frontiers-xbox-host"
+edition = "2024"
+version = "0.14.10"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["std","ring","tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto","ring"] }
+zeroize = "1"
+ring = "0.17"
+esf = { path = "../references/eqoa-rust-client-vanilla/crates/esf" }
+vi = { path = "../references/eqoa-rust-client-vanilla/crates/vi" }
+snd = { path = "../references/eqoa-rust-client-vanilla/crates/snd" }
+net = { path = "net14" }
+drdp = { path = "../references/eqoa-rust-client-vanilla/crates/drdp" }
+ee = { path = "../references/eqoa-rust-client-vanilla/crates/ee" }
+
+[dev-dependencies]
+iso = { path = "../references/eqoa-rust-client-vanilla/crates/iso" }

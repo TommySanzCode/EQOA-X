@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Floor contact · Frontiers field notes</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef1ed;color:#182e30;font:16px/1.45 "Segoe UI",sans-serif}
+main{max-width:1120px;margin:auto;padding:27px 28px 44px}
+header,.row,.controls,.legend{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #afbfbc;padding-bottom:13px}
+small,.key,td,output,select,button,.tag{font:14px/1.5 Consolas,monospace;font-variant-numeric:tabular-nums}
+small,.key{text-transform:uppercase;letter-spacing:.08em;font-size:12px;font-weight:bold}
+h1{font:normal clamp(33px,4vw,52px)/1.07 Georgia,serif;letter-spacing:-.03em;margin:22px 0 10px}
+h2{font:normal 26px/1.2 Georgia,serif;margin:0}p{margin:6px 0 16px;max-width:83ch}
+.panel{background:#fff;border:1px solid #d1dbd7;border-radius:9px;padding:20px;margin-top:18px}
+.split{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(242px,1fr);gap:0}
+.chart{background:#102f34;color:#f7fffc;border-radius:9px 0 0 9px;padding:18px 20px}
+aside{border-radius:0 9px 9px 0;background:white;padding:20px}
+aside h2{margin:8px 0 14px;font-size:29px}aside p{font-size:15px}dl{margin:0}
+dl div{border-top:1px solid #dae3df;display:flex;justify-content:space-between;padding:6px 0}
+dd{font:15px Consolas,monospace;margin:3px 0 0}
+button,select{background:white;border:1px solid #aabdb9;color:#193638;border-radius:5px;cursor:pointer;padding:6px 11px}
+button{font:bold 19px Arial;min-width:38px;background:#204247;color:white;border-color:#517279}
+button:disabled{opacity:.4}button:hover:enabled{background:#376269}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #f4ab44}
+input{accent-color:#ffc06e;flex:1;min-width:65px}
+svg{display:block;width:100%;cursor:crosshair;touch-action:pan-y}
+.legend{font-size:13px;color:#d8e9e6;justify-content:start;gap:16px}
+.legend span:before{content:"";display:inline-block;width:9px;height:9px;background:#84dbc8;margin-right:6px}
+.legend span+span:before{background:#ffbd69;border-radius:50%}.legend span:last-child:before{background:#e3efed;width:11px;height:2px;vertical-align:middle}
+.controls{border-top:1px solid #416368;padding-top:12px;flex-wrap:nowrap}
+table{width:100%;border-collapse:collapse;margin-top:11px}th,td{text-align:left;border-top:1px solid #dbe5df;padding:9px 8px}
+th{color:#58726e;font-weight:500;font-size:14px}.accent{color:#096757;font-weight:600}.tag{color:#51716c}
+.hint,footer{color:#526966;font-size:14px;margin:12px 0 0}.scroll{overflow-x:auto}
+td{white-space:nowrap}footer{margin:18px 0}output{min-width:58px;text-align:center}
+@media(max-width:810px){main{padding:16px}.split{grid-template-columns:1fr}.chart{border-radius:9px 9px 0 0;padding:14px}aside{border-radius:0 0 9px 9px}dl{display:grid;grid-template-columns:1fr 1fr;gap:0 20px}}
+@media(max-width:570px){main{padding:12px}.panel{padding:14px}dl{display:block}.controls{gap:5px}.legend{gap:9px;font-size:12px}.chart{padding:10px}th,td{padding:8px 4px;font-size:13px}svg{min-height:175px}header{gap:5px}}
+@media(max-width:650px){
+  .scroll table,.scroll tbody{display:block}.scroll thead{position:absolute;clip:rect(0,0,0,0)}
+  .scroll tr{display:grid;grid-template-columns:1fr 1fr;gap:7px 12px;padding:10px 0;border-top:1px solid #dbe5df}
+  .scroll td{display:block;border:none;padding:0;font-size:14px}
+  .scroll td:before{content:attr(data-title);display:block;color:#58726e;font:12px/1.6 "Segoe UI",sans-serif}
+  .scroll td:first-child{color:#096757;font-weight:bold}svg text{font-size:18px}
+}
+</style></head>
+<body><main>
+<header><small>Frontiers &nbsp; / &nbsp; PS2 client research</small><small>LAVASTM · Zone 0 &nbsp; / &nbsp; Offline</small></header>
+<h1>When the floor unloads</h1>
+<p>One controller stands over room 496 as the streaming center moves independently. Select a tick to see which rooms can answer a collision query.</p>
+<div class="split">
+<section class="chart" aria-label="Room residency and feet height">
+<div class="row"><small>17 ticks · 24 ms each</small><div class="legend"><span>Resident</span><span>Grounded</span><span>Feet Y</span></div></div>
+<svg id="plot" viewBox="0 0 654 250" role="img" aria-label="Room 496 unloads on tick 8. Feet fall until it reloads on tick 17."></svg>
+<div class="controls"><button id="prev" aria-label="Previous tick">←</button><input id="tick" type="range" aria-label="Tick" min="1" max="17" value="8"><button id="next" aria-label="Next tick">→</button><output for="tick" id="num"></output></div>
+</section>
+<aside aria-live="polite"><small class="accent" id="stamp"></small><h2 id="status"></h2><p id="why"></p><dl id="stats"></dl></aside>
+</div>
+<section class="panel">
+<div class="row"><h2>What each cast hits</h2><label>Probe &nbsp;<select id="probe"><option value="0">Sphere · 0.6 radius</option><option value="1">Ray · zero radius</option></select></label></div>
+<div class="scroll"><table><thead><tr><th>Column X, Z</th><th>Visit order</th><th>Room</th><th>Triangle</th><th>Hit fraction</th><th>Y at hit</th></tr></thead><tbody id="casts"></tbody></table></div>
+<p class="hint">Each probe descends from Y −50 to −80. A sphere reports the height of its center. Triangle indices come from the reconstructed sweep. The first column shows a different winner for ray and sphere on tick 6.</p>
+</section>
+<section class="panel">
+<div class="row"><h2>Liquid boundary trials</h2><div><select id="liquid" aria-label="Liquid"><option value="0">491 · Slime</option><option value="2">975 · Lava</option></select> <select id="offset" aria-label="Center offset"><option value="0">−0.05</option><option value="1">On plane</option><option value="2" selected>+0.05</option></select></div></div>
+<p id="plane" class="hint"></p>
+<div class="scroll"><table><thead><tr><th>Column X, Z</th><th>Transition</th><th>Solid hits</th><th>Final samples</th><th>Feet Y</th><th>Flags</th></tr></thead><tbody id="sites"></tbody></table></div>
+<p class="hint">Separate stationary trials sample the center, above, below and feet after contact. At the second column a floor can lift the center clear of the liquid while the feet still register it.</p>
+</section>
+<footer>Interpreted client instructions with supplied initial state, thresholds and file readiness. These are controlled experiments. Tick spacing is synthetic and the chart excludes actors and device timing.</footer>
+</main><script>
+const data=/*data*/null;
+const el=id=>document.getElementById(id), fs=data.frames, tick=el('tick'), plot=el('plot');
+const hex=v=>'0x'+v.toString(16).toUpperCase().padStart(4,'0');
+const cells=values=>'<tr>'+values.map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+const x=i=>78+i*34.6, y=v=>111+(-66-v)*173;
+function chart(i){
+ const label=(x,y,s)=>'<text x="'+x+'" y="'+y+'" fill="#d9ebe7" font-family="Consolas,monospace" font-size="13">'+s+'</text>';
+ const rect=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3" fill="'+c+'"/>';
+ const line=(x1,y1,x2,y2,c)=>'<path d="M'+x1+' '+y1+' L'+x2+' '+y2+'" stroke="'+c+'"/>';
+ let v=rect(x(i)-16,10,32,231,'#315258');
+ data.rooms.forEach((room,n)=>{
+   v+=label(8,31+n*24,room);
+   fs.forEach((s,j)=>v+=rect(x(j)-15,18+n*24,30,16,s.resident.includes(room)?'#84dbc8':'#23484e'));
+ });
+ [-66,-66.3,-66.6].forEach(h=>v+=label(0,y(h)+4,h.toFixed(1))+line(55,y(h),651,y(h),'#406368'));
+ v+='<polyline fill="none" stroke="#e3efed" stroke-width="2" points="'+fs.map((s,j)=>[x(j),y(s.state.position[1])].join(',')).join(' ')+'"/>';
+ fs.forEach((s,j)=>{
+   const cy=y(s.state.position[1]);
+   v+='<circle cx="'+x(j)+'" cy="'+cy+'" r="'+(j===i?6:4)+'" fill="'+(s.state.flags&1?'#ffbd69':'#102f34')+'" stroke="'+(s.state.flags&1?'#ffbd69':'white')+'" stroke-width="2"/>';
+   v+=label(x(j)-(j<9?4:8),238,j+1);
+ });
+ plot.innerHTML=v;
+}
+function show(){
+ const i=+tick.value-1, s=fs[i], state=s.state, grounded=state.flags&1, present=s.resident.includes(496);
+ chart(i);
+ el('prev').disabled=i===0;el('next').disabled=i===16;
+ el('num').textContent=s.tick+' / 17';
+ el('stamp').textContent='Tick '+s.tick+' · '+24*s.tick+' ms';
+ el('status').textContent=s.landing?'Floor acquired':grounded?'Grounded':i===7?'Floor lost':'Falling';
+ el('why').textContent=present?'Room 496 supplies the floor through triangle 133.':i<4?'The loader has yet to publish room 496. No floor answers here.':'Room 496 is absent. Other resident meshes miss this column.';
+ el('stats').innerHTML=[['Eye Z',s.eye[2]],['Feet Y',state.position[1].toFixed(5)],['Vertical speed',state.velocity[1].toFixed(4)],['Walk flags',hex(state.flags)]].map(a=>'<div><dt>'+a[0]+'</dt><dd>'+a[1]+'</dd></div>').join('');
+ el('casts').innerHTML=s.probes.filter((q,j)=>j%2===+el('probe').value).map(q=>{
+   const t=q.triangle,f=q.hit?.[0];
+   return cells([[q.start[0],q.start[2]].join(', '),q.route.map(r=>r[1]).join(' → '),t?t[0]:'Miss',t?t[1]:'—',t?f.toFixed(6):'—',t?(-50-30*f).toFixed(4):'—']);
+ }).join('');
+}
+function compare(){
+ const n=+el('liquid').value;
+ el('plane').textContent='Plane Y '+data.sites[n].y.toFixed(6)+' · Initial feet 1.2 units below the selected center.';
+ el('sites').innerHTML=data.sites.slice(n,n+2).map(site=>{
+   const s=site.samples[+el('offset').value], e=s.events;
+   return cells([[s.feet[0],s.feet[2]].map(v=>+v.toFixed(1)).join(', '),e[0].fraction.toFixed(6),e.filter(q=>q.triangle).length,e.slice(-4).map(q=>q.value).join(' · '),s.move.position[1].toFixed(5),hex(s.move.flags)]);
+ }).join('');
+}
+function labelTables(){
+ document.querySelectorAll('table').forEach(t=>{
+  const titles=Array.from(t.querySelectorAll('th'),th=>th.textContent);
+  t.querySelectorAll('td').forEach(cell=>cell.dataset.title=titles[cell.cellIndex]);
+ });
+}
+function choose(n){tick.value=n;show()}
+plot.onclick=e=>{
+ const local=new DOMPoint(e.clientX,e.clientY).matrixTransform(plot.getScreenCTM().inverse());
+ choose(Math.round((local.x-78)/34.6)+1);
+};
+el('prev').onclick=()=>choose(+tick.value-1);el('next').onclick=()=>choose(+tick.value+1);
+tick.oninput=show;el('probe').onchange=show;el('offset').onchange=compare;el('liquid').onchange=compare;
+new MutationObserver(labelTables).observe(el('casts'),{childList:true});
+new MutationObserver(labelTables).observe(el('sites'),{childList:true});
+show();compare();
+</script></body></html>

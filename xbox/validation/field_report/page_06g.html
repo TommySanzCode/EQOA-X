@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Frontiers • Original Xbox • Graphics 06g</title>
+<style>__STYLE__
+.pair{position:relative;overflow:hidden;isolation:isolate;--share:50%;background:#071a16}
+.pair img{width:100%;max-width:640px;height:auto;display:block}
+.pair #corrupt{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--share)) 0 0)}
+#boundary{position:absolute;top:0;bottom:0;width:2px;background:var(--gold);left:var(--share);box-shadow:0 0 3px #000}
+.compare{margin:20px auto 16px;max-width:640px}
+.slide,.compareLinks{display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:14px;margin:14px 0;color:var(--lite)}
+.slide input{flex:1;min-width:0;accent-color:var(--gold);cursor:ew-resize;height:26px}
+.compareLinks span{font-variant-numeric:tabular-nums}
+.bar,.tickrow{grid-template-columns:51px minmax(0,1fr) 54px}
+.tickrow{grid-template-columns:51px minmax(0,1fr)}
+#worldGains{overflow-x:auto}
+@media(max-width:560px){.compareLinks{flex-wrap:wrap}.compareLinks span{order:2;width:100%;text-align:center}.slide{gap:6px}.compareLinks a{font-size:13px}}
+</style>
+</head>
+<body>
+<a class="skip" href="#console">Skip to your Xbox reports</a>
+<header><div class="frame">
+<div class="lock"><svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="13" fill="none" stroke="currentColor"/><path d="M18 0l3.7 14.3L36 18l-14.3 3.7L18 36l-3.7-14.3L0 18l14.3-3.7Z" fill="currentColor"/><path d="M18 10l3 8-3 8-3-8Z" fill="#173e36"/></svg><span>Frontiers</span><small>Xbox &nbsp; / &nbsp; 06g</small></div>
+<nav aria-label="Sections"><a href="#repair">Repair</a><a href="#frames">Frames</a><a href="#walks">Walks</a><a href="#console">Your Xbox</a></nav>
+</div></header>
+<main class="frame">
+<div class="hero">
+<div>
+<p class="kicker">EverQuest Online Adventures</p>
+<h1>Graphics &amp; <br>frame timing</h1>
+<p>Build 06g fixes one cause of stretched scenery and disappearing buildings. It also reuses unchanged scenery already in graphics memory.</p>
+<p class="caption">Tested in xemu with 64 MB. Hardware timing and an exact PS2 image comparison are still needed.</p>
+<div class="links"><a class="cta" href="#console">Compare Xbox reports <span aria-hidden="true">↓</span></a><a href="../START-HERE.txt">Install or roll back</a></div>
+</div>
+<figure aria-label="World captures">
+<a class="still" id="original" href="view-15.png" title="Open the 640 × 480 frame"><img src="view-15.png" id="image" alt="Odus camp at dusk" width="640" height="480"></a>
+<figcaption>
+<div><strong aria-live="polite" id="pose">Odus</strong><span class="caption" id="poseDetail">Unedited 640 × 480 capture</span></div>
+<div class="pad"><button id="prev" aria-label="Previous capture">←</button><button id="next" aria-label="Next capture">→</button></div>
+</figcaption>
+</figure>
+</div>
+
+<div class="stats" id="score"></div>
+<p class="caption" id="fingerprint"></p>
+<section id="repair">
+<p class="kicker">01 &nbsp; / &nbsp; Odus in motion</p>
+<h2>What covered the sky?</h2>
+<p class="intro">The renderer sometimes replaced a list of triangle corners before the Xbox could draw it. The resulting triangles could hide the whole camp. Build 06g finishes the waiting draw before it reuses that memory.</p>
+<div class="well">
+<div class="selector"><div role="group" aria-label="View of the repair"><button id="oldImage" aria-pressed="false">Before</button><button id="splitImage" aria-pressed="true">Split</button><button id="newImage" aria-pressed="false">After</button></div>
+<label>Captured turn <select id="faultSelect"></select></label></div>
+<div class="compare">
+  <div class="pair">
+    <img id="corrected" alt="Corrected Odus scene" width="640" height="480">
+    <img id="corrupt" alt="Same scene with overwritten triangles" width="640" height="480">
+    <div id="boundary" aria-hidden="true"></div>
+  </div>
+  <div class="slide"><span>Before</span><input type="range" aria-label="Share of the original frame on the left" min="0" max="100" value="50" id="reveal"><span>After</span></div>
+  <div class="compareLinks"><a id="openBefore">Open before</a><span id="pixelCount" aria-live="polite"></span><a id="openAfter">Open after</a></div>
+</div>
+<p class="caption" id="compareNote"></p>
+</div>
+<p class="aside">These images came from matching test runs with 3 MiB available for scenery. All 2,240 repaired frame hashes matched the separate reference. The older renderer disagreed on 43 frames in the initial test. This comparison isolates the queue repair.</p>
+</section>
+<section id="frames">
+<p class="kicker">02 &nbsp; / &nbsp; Camera turns</p>
+<h2>What reached the display</h2>
+<p class="intro">We compared copying every object with reusing unchanged scenery. Both versions include the triangle fix. Each new display address counts once, even when the pixels match. These measurements use 60 refreshes as a common time scale.</p>
+<div class="well">
+<div class="selector"><div role="group" aria-label="Display test"><button id="odus" aria-pressed="true">Odus</button><button id="mix" aria-pressed="false">Six worlds</button></div>
+<label>View <select id="camera"></select></label></div>
+<div class="twocol">
+<div><h3 id="displayTitle">Changes per 60 refreshes</h3><div id="displayBars"></div><p class="caption" id="displayHint"></p></div>
+<div><h3>Long holds per 1,000 refreshes</h3><div id="delayBars"></div><p class="caption">Each refresh beyond two on the same surface counts as one. Lower is better.</p></div>
+</div>
+<div class="line"></div>
+<div class="striphead"><h3 id="windowTitle">Refresh sequence</h3><div class="legend"><span>New</span><span>Repeated</span><span>Third or later</span></div></div>
+<div id="ticks"></div>
+<p class="caption" id="windowNote"></p>
+</div>
+<p class="aside" id="late"></p>
+<div id="worldGains"></div>
+<p class="caption" id="exception"></p>
+</section>
+
+<section id="walks">
+<p class="kicker">03 &nbsp; / &nbsp; Live movement</p>
+<h2>Twelve places, six walks each</h2>
+<p class="intro">These are gameplay FPS from a separate recording build. Movement, nearby actors and lighting vary between visits. The camera turns above hold the scene and lighting changes constant.</p>
+<div class="selector"><div role="group" aria-label="Walking results"><button id="all" aria-pressed="true">All walks</button><button id="aligned" aria-pressed="false">Matched turns</button></div><label>Sort <select id="sort"><option value="world">By world</option><option value="slow">Slowest first</option><option value="gain">Largest gain</option></select></label></div>
+<div class="tablebox"><table class="routes"><caption id="mode" class="caption"></caption><thead><tr><th scope="col">World &amp; zone</th><th class="chart" scope="col">Median FPS &nbsp; / &nbsp; 30 target</th><th scope="col">06f</th><th scope="col">06g</th><th scope="col">≥30</th></tr></thead><tbody id="areas"></tbody></table></div>
+<p id="routeNote" class="caption"></p>
+<details><summary>Crossings, loading pauses and memory</summary><div id="coverage"></div></details>
+<details><summary>Scenery, animation and display checks</summary><div id="animation"></div></details>
+<details><summary>Disc and packaged client checks</summary><div id="package"></div></details>
+</section>
+
+<section id="console">
+<p class="kicker">04 &nbsp; / &nbsp; Local comparison</p>
+<h2>Check your Xbox</h2>
+<p class="intro">Walk the same path for 45 seconds on each build. Press <kbd>Start</kbd> then <kbd>Back</kbd> in the world. Press <kbd>X</kbd> to save. Copy <code>E:\UDATA\EQOAFX\SESSION.TXT</code> before saving again. Each save replaces the last one.</p>
+<div class="well">
+<div class="twocol files">
+<div><label for="first">First run</label><input id="first" type="file" accept=".txt,text/plain"><p class="caption" id="firstMsg" role="status">Choose a report from build 06 through 06g.</p></div>
+<div><label for="second">Second run <small>optional</small></label><input id="second" type="file" accept=".txt,text/plain"><p class="caption" id="secondMsg" role="status">Use the same route to compare builds.</p></div>
+</div>
+<div class="selector"><span class="caption">Files stay in this page. Nothing is uploaded or saved.</span><button id="clear">Clear reports</button></div>
+<div id="consoleStats" aria-live="polite"></div>
+</div>
+<p class="caption">The game records up to 1,024 recent gameplay intervals. The 99th percentile means 99% of intervals finished within that time. Lower times are better. A pause lasts at least 100 ms.</p>
+</section>
+</main>
+<footer class="frame"><span>Frontiers &nbsp; / &nbsp; Private Xbox test &nbsp; / &nbsp; 06g</span><div><a href="graphics.json">Measurements</a><a href="../SHA256SUMS.txt">Checksums</a></div></footer>
+<script type="application/json" id="evidence">__DATA__</script>
+<script>
+__READER__
+</script>
+<script>
+__APP__
+</script>
+</body>
+</html>

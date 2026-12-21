@@ -1,0 +1,33 @@
+Frontiers | Build 0.14.10 | Original Xbox 64 MB
+
+Xbox update from 14o
+  Exit to the dashboard. Back up your current EQOA/client.xbe on your PC.
+  Extract EQOA-14o-to-0.14.10.zip and replace only EQOA/client.xbe in your
+  existing game folder. Keep your data folder, settings and default.xbe.
+  Launch EQOA/default.xbe. Start then Back shows Build 0.14.10. White toggles
+  the FPS display, which starts off.
+
+PC update for the person hosting an existing 14j world
+  Have players camp. Save and shut down the server normally. Wait for the
+  world and listener to stop. Back up the whole Frontiers-Host folder.
+  Extract Frontiers-Host-0.14.10-update.zip and replace only session.exe in the
+  existing Frontiers-Host folder. Keep gameserver.exe, save, configuration,
+  identity and world files. Start the server once using Start-Server.cmd.
+  To roll back, stop normally and restore the previous session.exe.
+  Existing clients can connect. An older listener still asks before every
+  sale because it does not identify safe miscellaneous items.
+  Frontiers-Host-Windows.zip is for a new world only.
+
+What changed
+  Bank Money opens Deposit and Withdraw. Left and Right choose a digit.
+  Up and Down change it. A submits, B cancels. Zero sends nothing.
+  Bank Items shows your bag on the left and bank on the right. Select the
+  side with Left or Right. A transfers a single item immediately. Stacks
+  open an amount window. LT sets zero and RT sets the maximum.
+  Buy and Sell remain open after a transaction. A buys nonstacking wares
+  immediately. With the new listener A also sells ordinary miscellaneous
+  loot immediately. Only select items you intend to sell. Other sales
+  open on No. Press Left then A for Yes or B to cancel.
+  Guild member actions return to the roster. Confirmations start on No.
+  Invitations time out after 45 seconds. Review the refreshed roster
+  before making a second change.

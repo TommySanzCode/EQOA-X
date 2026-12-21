@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halas • Xbox frame rate</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b161c;color:#f1f5ef;font:16px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1180px;padding:clamp(14px,3vw,38px);margin:auto}header,.stat,.legend{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+h1{font-size:clamp(22px,4vw,36px);letter-spacing:-.03em;margin:0}p{margin:.5em 0;color:#b8cad2}small,.legend{font-size:13px;color:#adc4ce}a,b,time{color:#83ded0}strong{color:#ffc176}
+section,aside{background:#12232d;border:1px solid #28414d;border-radius:12px;padding:16px;margin:14px 0}.stat{font-size:15px}.stat b,.stat strong{font-size:23px;margin-right:5px}
+svg{width:100%;display:block;cursor:crosshair;touch-action:none}svg text{font-size:14px;fill:#b8cad2}#cursor{stroke:white;stroke-width:1.8}#readout{color:#fff;font-weight:bold}
+article{display:grid;grid-template-columns:1.65fr 1fr;gap:16px;align-items:start}video{width:100%;background:black;aspect-ratio:16/9;display:block;border-radius:10px}
+aside{margin:0;padding:5px 14px}button{font:inherit;text-align:left;display:grid;grid-template-columns:58px 1fr;width:100%;border:none;border-bottom:1px solid #29404a;background:none;padding:11px 4px;color:inherit;cursor:pointer;font-size:14px}button:last-child{border:none}button:hover,button:focus-visible{background:#1a3745}button span{display:block}footer{margin:16px 0}
+@media(max-width:810px){article{display:block}aside{margin-top:12px}.stat{font-size:14px}.stat b,.stat strong{font-size:18px}section{padding:10px}.plot{overflow-x:auto}svg{min-width:660px}}
+</style>
+<main>
+<header><div><small>ORIGINAL XBOX &nbsp; / &nbsp; 64 MB &nbsp; / &nbsp; HALAS</small><h1>Frame rate during the run</h1></div><a href="fps.csv" download>Download readings</a></header>
+<p>21 December 2026 · 08-39-06 · Xbox gameplay meter</p>
+<section>
+<div class="stat"><span><b>@MEDIAN@ FPS</b> median</span><span><strong>@MIN@ FPS</strong> lowest displayed</span><span><strong>@BELOW@ s</strong> below 30 FPS</span></div>
+<div class="plot"><svg viewBox="0 0 1000 195" role="img" aria-label="Displayed frame rate over time. Lowest point near 13 seconds in Halas."></svg></div>
+<div class="legend"><span><b>30 FPS or more</b> &nbsp; <strong>Below 30 FPS</strong> &nbsp; Gaps mean the meter is hidden</span><span id="readout"></span></div>
+</section>
+<article>
+<div><video controls playsinline preload="metadata" src="@CLIP@"></video>
+<p id="help">Click the graph or a moment to seek. Use the video controls to play.</p>
+<small>The player uses the original recording on drive E. The graph works independently.</small></div>
+<aside>
+<button data-t="5.3"><time>00:05</time><span>Look downhill toward town. The reading falls from 42.6 to under 20 FPS.</span></button>
+<button data-t="12.9"><time>00:13</time><span>Snowy street by the stump. The lowest displayed reading is 17.2 FPS.</span></button>
+<button data-t="44.8"><time>00:45</time><span>Repeated board labels and a very wide stance while turning.</span></button>
+<button data-t="78.3"><time>01:18</time><span>Fire stays compact in this view at 47.4 FPS.</span></button>
+<button data-t="195.05"><time>03:15</time><span>Quick Strike has a flat lower edge on the slope. The meter shows 38.8 FPS.</span></button>
+<button data-t="224.9"><time>03:45</time><span>Approaching the guards by the tunnel at 22.5 FPS.</span></button>
+</aside>
+</article>
+<footer><small>The meter updates roughly twice a second using completed gameplay intervals. Readings were sampled every 0.1 seconds for @SPAN@ seconds with visible numbers. The median is weighted by time on screen. A reading describes the preceding interval and can conceal shorter hitches. <a href="../../../BUILD14M.md">Build notes</a></small></footer>
+</main>
+<script>
+const data=@VALUES@,v=document.querySelector('video'),svg=document.querySelector('svg'),label=document.querySelector('#readout');
+const x=s=>44+s*3.95, y=f=>164-f*.28, clock=s=>Math.floor(s/60)+':'+String((Math.floor(s*10+.0001)%600/10).toFixed(1)).padStart(4,'0');
+let drawing='';
+for(let f=10;f<=50;f+=10){
+ const row=y(f*10);
+ drawing+='<path d="M44 '+row+'h936" stroke="'+(f===30?'#a7bbc4':'#2d4552')+'" stroke-dasharray="'+(f===30?'5 4':'none')+'"/><text x="10" y="'+(row+4)+'">'+f+'</text>';
+}
+for(let t=0;t<237;t+=30)drawing+='<text text-anchor="middle" x="'+x(t)+'" y="184">'+clock(t).slice(0,-2)+'</text>';
+for(let i=0;i<data.length;){
+ const start=i,f=data[i];
+ while(i<data.length&&data[i]===f)i++;
+ if(!f)continue;
+ let d='M'+x(start/10)+' '+y(f)+'H'+x(i/10);
+ if(data[i])d+='V'+y(data[i]);
+ drawing+='<path fill="none" stroke="'+(f>=300?'#83ded0':'#ffc176')+'" stroke-width="2.4" stroke-linejoin="round" d="'+d+'"/>';
+}
+svg.innerHTML=drawing+'<path id="cursor" d="M0 6V155"/>';
+const line=document.querySelector('#cursor');
+function display(t){
+ line.setAttribute('transform','translate('+x(t)+' 0)');
+ let value=data[Math.min(data.length-1,Math.floor(t*10+.0001))];
+ label.textContent=clock(t)+'  ·  '+(value?(value/10).toFixed(1)+' FPS':'Meter hidden');
+}
+function seek(t){v.pause();display(t);if(!v.error)v.currentTime=t}
+function here(e){const r=svg.getBoundingClientRect();return Math.min(236.8,Math.max(0,((e.clientX-r.left)/r.width*1000-44)/3.95))}
+svg.onpointermove=e=>display(here(e));svg.onclick=e=>seek(here(e));svg.onpointerleave=()=>{if(!v.error)display(v.currentTime)};
+for(const b of document.querySelectorAll('button'))b.onclick=()=>seek(+b.dataset.t);
+v.ontimeupdate=()=>display(v.currentTime);
+function unavailable(){document.querySelector('#help').textContent='The video is unavailable in this viewer. Open this HTML file locally with drive E connected. You can still inspect the graph.'}
+v.onerror=unavailable;if(v.error)unavailable();display(0);
+</script>
+</html>

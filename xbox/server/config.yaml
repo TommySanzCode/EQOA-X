@@ -1,0 +1,28 @@
+# Private world listeners. Edit host.ini for the Xbox-facing address and capacity.
+server:
+  bind_address: "127.0.0.1"
+  server_ip: "127.0.0.1"
+  game_port: 10070
+  auth_port: 9735
+  patch_port: 0
+  account_port: 0
+  db_path: "save/world.db"
+  read_timeout: 5s
+  write_timeout: 5s
+auth:
+  bind_address: "127.0.0.1"
+  allow_auto_register: true
+  require_tcp_login: true
+  one_login: true
+  bcrypt_cost: 10
+  ticket_ttl: 15m
+world:
+  tick_rate: 100ms
+  session_timeout_pre: 300s
+  session_timeout_game: 10s
+patch:
+  worlds_dir: "worlds"
+  worlds_udp_port: 0
+gm:
+  port: 0
+  bind: "127.0.0.1"
