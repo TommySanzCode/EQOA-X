@@ -1,5 +1,7 @@
 # EQOA-X
 
+Note: This project is still in its early stages and has a long way to go. I'm actively looking for contributors to help bring EverQuest Online Adventures: Frontiers back to life. Whether you're experienced in reverse engineering, programming, or documentation, all contributions are welcome!
+
 EverQuest Online Adventures: Frontiers on the original Xbox.
 
 The idea is simple. Plug a controller into a 64 MB Xbox, pick a world, and meet your friends in town. One person runs the community server on a PC. Everyone else connects straight from their Xbox.
