@@ -2,7 +2,19 @@
 // class rows are alphabetical, but the packet and restriction bits use job IDs.
 namespace creation_ui {
 enum Step : unsigned { race_page, class_page, stat_page, look_page, name_page, review_page };
-constexpr unsigned order[]={14,5,9,7,12,10,4,11,2,1,6,3,8,0,13};
+constexpr unsigned order[]={14,5,9,7,12,10,4,11,2,1,6,3,8,0,13,15};
+const RosterDetails *saved_details(unsigned id){
+    for(unsigned i=0;i<s.saved_count;i++)if(s.saved[i].id==id)return s.saved+i;
+    return nullptr;
+}
+const char *job_name(unsigned job){
+    if(job==15)return s.totem.id==15?s.totem.name:"Totemcaller";
+    return job<15?word(jobs[job].name):"";
+}
+const char *player_class(const Character &a,unsigned id){
+    const auto *saved=saved_details(id);
+    return job_name(saved?saved->job:a.profession);
+}
 constexpr unsigned raceHelp[]={373,369,371,368,375,370,374,455,454,376,372};
 // VIWndEdit's 11 x 6 key table. Invalid name characters remain visible.
 // The name edit control allows 13 bytes including the terminating zero.
@@ -23,11 +35,11 @@ unsigned bounded(unsigned index,int delta,unsigned count){
     if(delta>0&&index+1<count)return index+1;
     return index;
 }
-bool available(unsigned row){return row<15&&(mask()&(1u<<order[row]));}
+bool available(unsigned row){return row<16&&(mask()&(1u<<order[row]));}
 unsigned class_row(){
-    for(unsigned i=0;i<15;++i)if(order[i]==g.draft.profession&&available(i))return i;
-    for(unsigned i=0;i<15;++i)if(available(i))return i;
-    return 15;
+    for(unsigned i=0;i<16;++i)if(order[i]==g.draft.profession&&available(i))return i;
+    for(unsigned i=0;i<16;++i)if(available(i))return i;
+    return 16;
 }
 void show(Step step,unsigned row=0){
     l.which=step;l.cursor=row;l.first=0;g.info_until=g.tick;
@@ -53,11 +65,16 @@ void capitalize(){
 struct LookRows {
     const RaceStep *start[8]{};
     unsigned count[8]{},order[8]{},total=0;
-    LookRows(){
-        if(g.draft.race<10)return;
-        for(unsigned i=0;i<s.option_count;i++){
-            const auto &a=s.options[i];
-            if(a.race!=g.draft.race||a.sex!=g.draft.sex||a.row>=8)continue;
+    const unsigned *steps;
+    const RosterDetails *stored;
+    unsigned race;
+    explicit LookRows(const RosterDetails *saved=nullptr,const unsigned *edited=nullptr):
+        steps(edited?edited:saved?saved->steps:g.steps),stored(saved),race(saved?saved->race:g.draft.race){
+        const auto sex=saved?saved->sex:g.draft.sex;
+        auto options=race<10?s.original:s.options;
+        for(unsigned i=0;i<(race<10?s.original_count:s.option_count);i++){
+            const auto &a=options[i];
+            if(a.race!=race||a.sex!=sex||a.row>=8||(saved&&saved->steps[a.row]==none))continue;
             if(!a.step){start[a.row]=&a;count[a.row]=1;}
             else if(a.step==count[a.row]&&start[a.row]&&start[a.row]+a.step==&a)++count[a.row];
         }
@@ -66,7 +83,11 @@ struct LookRows {
         for(unsigned i=0;i<8;i++)if(count[i]>1&&(visible&(1u<<i)))order[total++]=i;
     }
     const RaceStep *current(unsigned row)const{
-        return row<8&&count[row]?start[row]+(g.steps[row]<count[row]?g.steps[row]:0):nullptr;
+        if(row>=8||!count[row])return nullptr;
+        // Until the user edits a row, display the latest announced value.
+        // Metadata for the current roster can follow the character list.
+        const auto step=stored&&steps[row]==none?stored->steps[row]:steps[row];
+        return start[row]+(step<count[row]?step:0);
     }
     const RaceStep *body()const{
         for(unsigned i=0;i<8;i++)if(start[i]&&start[i]->kind==1)return current(i);
@@ -79,14 +100,14 @@ unsigned body_id(){
     if(auto body=LookRows().body())return body->value;
     const auto *o=offered_race(d.race);return o?o->body[d.sex]:0;
 }
-const BodyStyle *selected_style(unsigned model){
-    if(g.draft.race<10||!s.region_count)return nullptr;
+const BodyStyle *selected_style(unsigned model,const RosterDetails *saved=nullptr,const unsigned *edited=nullptr){
+    if(!s.region_count)return nullptr;
     static BodyStyle pending;
     pending.count=0;
-    const LookRows rows;
+    const LookRows rows(saved,edited);
     for(unsigned i=0;i<s.region_count&&pending.count<8;i++){
         const auto &r=s.regions[i];
-        if(r.model!=model||r.part.race!=g.draft.race)continue;
+        if(r.model!=model||r.part.race!=rows.race)continue;
         if(auto *step=rows.current(r.part.slot);step&&step->kind==r.part.kind&&step->value&&
            (step->step||(step->kind==3&&rows.count[r.part.slot]==1))){
             auto &p=pending.part[pending.count++];p=r.part;p.value=step->value;
@@ -99,9 +120,9 @@ float body_scale(){
     return v&&v->size?v->size*.001f:1.f;
 }
 bool submit(){
-    if(g.draft.race<10)return request(CREATE_CHAR,&g.draft,sizeof g.draft);
-    if(!s.roster_stamp||!offered_race(g.draft.race))return false;
     LookRows view;
+    if(g.draft.race<10&&!view.total)return request(CREATE_CHAR,&g.draft,sizeof g.draft);
+    if(!s.roster_stamp||(g.draft.race>=10&&!offered_race(g.draft.race)))return false;
     CustomForm form{};form.base=g.draft;form.stamp=s.roster_stamp;
     for(auto &entry:form.steps)entry=none;
     for(unsigned k=0;k<view.total;k++){
@@ -114,7 +135,7 @@ void choose_race(unsigned index,unsigned sex){
     // starts on the first permitted class, as in VIWndCharCreateClass::Refresh.
     g.race_index=index;g.draft.sex=sex;race();
     unsigned at=class_row();
-    if(at<15)g.draft.profession=order[at];
+    if(at<16)g.draft.profession=order[at];
 }
 void name_input(int dx,int dy){
     auto &d=g.draft;
@@ -216,11 +237,11 @@ void creation(){
         const unsigned index=bounded(g.race_index,dy,11+s.race_count),sex=bounded(d.sex,dx,2);
         if(index!=g.race_index||sex!=d.sex)choose_race(index,sex);
         l.cursor=g.race_index;
-        if(next&&class_row()<15)show(class_page,class_row());
+        if(next&&class_row()<16)show(class_page,class_row());
         break;
     }
     case class_page:
-        if(dy)for(int j=int(l.cursor)+dy;j>=0&&j<15;j+=dy){
+        if(dy)for(int j=int(l.cursor)+dy;j>=0&&j<16;j+=dy){
             if(available(j)){l.cursor=j;d.profession=order[j];break;}
         }
         if(next&&available(l.cursor)){d.profession=order[l.cursor];show(stat_page);}
@@ -254,17 +275,24 @@ void creation(){
             if(next)show(review_page);
             break;
         }
-        l.cursor=bounded(l.cursor,dy,4);
-        unsigned *items[]={&d.face,&d.style,&d.length,&d.color};
-        auto &item=*items[l.cursor];
-        if(dx)item=cycle(item,dx,l.cursor==3?8:4);
+        LookRows view;
+        l.cursor=bounded(l.cursor,dy,4+view.total);
+        if(l.cursor>=4+view.total)l.cursor=0;
+        if(l.cursor<4){
+            unsigned *items[]={&d.face,&d.style,&d.length,&d.color};
+            auto &item=*items[l.cursor];
+            if(dx)item=cycle(item,dx,l.cursor==3?8:4);
+        }else if(dx){
+            unsigned row=view.order[l.cursor-4];
+            g.steps[row]=cycle(g.steps[row],dx,view.count[row]);
+        }
         if(next)show(review_page);
         break;
     }
     case review_page:
         if(!next)return;
         if(!valid_name(d.name)){show(name_page);hint(word(875));return;}
-        if(d.profession>=15||!(mask()&(1u<<d.profession))||points()>20){
+        if(d.profession>=16||!(mask()&(1u<<d.profession))||points()>20){
             hint("Check your class and attributes.");return;
         }
         if(submit()){s.creating=1;g.info_until=g.tick;}

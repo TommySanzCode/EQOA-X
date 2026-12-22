@@ -6,7 +6,6 @@ import os
 import shutil
 import subprocess
 import sys
-from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 XBOX = ROOT / "xbox"
@@ -42,25 +41,21 @@ def prepare(offline=False, cache=None):
     if pin["commit"] != rev or pin["sha256"] != ARCHIVE_HASH:
         raise ValueError("Wrong community reader revision or source archive checksum.")
     seed.LOCAL.mkdir(parents=True, exist_ok=True)
-    for name in (seed.DB_GZ, "eqoa-server.zip"):
+    for name in (seed.DB_GZ, seed.WORLD_GZ, seed.SERVER_ZIP, seed.GO):
         if cache and not (seed.LOCAL / name).exists():
             source = cache / "xbox/server/local" / name
             if source.is_file():
                 shutil.copyfile(source, seed.LOCAL / name)
         seed.archive(name, not offline)
     seed.prepare(False)
-    # One starting-ability table is needed. No Go runtime, live database or server.
-    rel = "internal/database/newchar.go"
-    folder = seed.LOCAL / "eqoa-server"
-    target = folder / rel
-    with ZipFile(seed.LOCAL / "eqoa-server.zip") as archive:
-        data = archive.read("eqoa-server-" + seed.SERVER + "/" + rel)
-    if target.exists():
-        if target.read_bytes() != data:
-            raise ValueError("Inconsistent community starting abilities.")
-    else:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+    # Only the source builder needs a compiler. The standalone converter
+    # includes this reader with the pinned recipes, no database or Go SDK.
+    folder=seed.unpack(seed.SERVER_ZIP,"eqoa-server-"+seed.SERVER,seed.SERVER_DIR.name,False)
+    go=seed.unpack(seed.GO,"go","go",False)/"bin/go.exe"
+    import extra_worlds
+    env=seed.go_env()
+    env["GOPROXY"]="off"
+    extra_worlds.tools(folder,go,env,XBOX/"host/target/release")
 
 
 def cargo(offline=False):

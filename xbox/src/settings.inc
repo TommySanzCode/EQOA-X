@@ -2,7 +2,7 @@
 // edits and confirm-before-save flow. The filter is an offered extension.
 FrontLaunch prefs;
 namespace option_ui {
-enum Tab : unsigned { menu, game, interface_page, sound, confirm, saving, failed };
+enum Tab : unsigned { menu, game, interface_page, sound, confirm, saving, failed, display, color };
 enum : unsigned { off=0,high=1,medium=2 };
 struct FilterRecord {unsigned tag,tier,check;};
 constexpr unsigned filter_tag=0x31465845;
@@ -17,6 +17,8 @@ void load(){
     loaded=true;
 }
 unsigned rows(){
+    if(l.which==display)return 9;
+    if(l.which==color)return 8;
     return l.which==game?3:l.which==interface_page?(s.filter_state?6:5):4;
 }
 void home(unsigned row){l.which=menu;l.cursor=row;}
@@ -24,7 +26,7 @@ void ask(){l.which=confirm;l.cursor=1;sound_ui(8);}
 void save(){
     // Keep the title application's game.opt intact outside known fields.
     // A host without tiers neither reads nor changes the saved preference.
-    if(!save_preferences(&prefs)){l.which=failed;return;}
+    if(!character_options::store(prefs,character_options::edit,character_options::local_edit)){l.which=failed;return;}
     g.options=prefs;
     if(s.filter_state&&edit!=tier){
         const FilterRecord r={filter_tag,edit,~edit};
@@ -35,7 +37,10 @@ void save(){
     pop();
 }
 void adjust(int d){
-    if(l.which==game){
+    if(l.which==display||l.which==color){
+        if(l.which==display&&l.cursor==8)character_options::local_edit^=character_options::same_floor;
+        else character_options::adjust(l.cursor+(l.which==display?0:8),d);
+    }else if(l.which==game){
         if(l.cursor==0)prefs.faction_disabled^=1;
         if(l.cursor==1)prefs.loot_disabled^=1;
         if(l.cursor==2)prefs.damage_disabled^=1;
@@ -78,6 +83,8 @@ void settings_begin(){
     option_ui::load();
     option_ui::edit=option_ui::tier;
     prefs=g.options;
+    character_options::edit=character_options::live;
+    character_options::local_edit=character_options::local;
     push(Page::options);
 }
 void settings_keys(){
@@ -101,7 +108,11 @@ void settings_keys(){
         }
         return;
     }
+    if(hit(Y)&&(l.which==o::menu||l.which==o::display||l.which==o::color)){
+        l.which=l.which==o::display?o::color:o::display;l.cursor=0;sound_ui(8);return;
+    }
     if(hit(B)){
+        if(l.which==o::display||l.which==o::color){o::home(1);sound_ui(8);return;}
         if(l.which==o::menu){sound_settings(&g.options);pop();}
         else o::home(l.which-1);
         sound_ui(8);return;

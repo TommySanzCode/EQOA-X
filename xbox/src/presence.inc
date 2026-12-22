@@ -76,6 +76,9 @@ void names(Canvas &c){
     static char full[MAX_ENTITIES][84];
     auto label=[&](unsigned row){
         const auto &e=s.entities[row];const unsigned id=e.id;
+        namespace co=character_options;
+        const auto policy=co::get(co::names);
+        if(policy==3||(id!=g.target&&(policy==2||(policy==1&&id!=s.pet&&!in_group(id)))))return;
         const float *foot=e.pos;
         float d=0;
         for(int k=0;k<3;k++){float v=foot[k]-view.camera_origin[k];d+=v*v;}
@@ -89,6 +92,11 @@ void names(Canvas &c){
             break;
         }
         if(!name[0])return;
+        if(co::get(co::cues)){
+            const char *tag=id==s.pet?"[Pet]":in_group(id)?"[Group]":e.role==2?"[Player]":"[NPC]";
+            char temp[84];snprintf(temp,sizeof temp,"%s %.72s",tag,name);
+            snprintf(full[row],sizeof full[row],"%s",temp);name=full[row];
+        }
         float p[3]={foot[0],foot[1]+2.f,foot[2]},m[16],x,y;
         if(actor_slot(id,3,m)==2)for(int k=0;k<3;k++)p[k]=m[12+k]+.6f*m[4+k];
         if(!project(p,x,y))return;
@@ -120,9 +128,20 @@ void names(Canvas &c){
         if(media_name_hidden(view.camera_origin,a.head,e.pos,view.near_value))continue;
         unsigned color=e.role<2?0xffd4c06f:(e.name_style&1)?0xff5aff50:0xff64afdc;
         if(in_group(e.id))color=green;
+        namespace co=character_options;
+        auto category=e.id==s.pet?co::pet:in_group(e.id)?co::party:
+            e.id==g.target&&s.target_info&&s.target_disposition<2?co::enemy:e.role==2?co::player:co::npc;
+        color=co::role(category,color);
         unsigned mark=0;
         if(s.extras&2048)for(unsigned k=0;k<s.label_count;k++)if(s.labels[k].id==e.id)mark=s.labels[k].mark;
-        if(mark==1||mark==2)c.center(a.top-19,mark==1?"!":"?",0xffffdb26,a.left+a.width/2);
+        if(mark==1||mark==2){
+            const bool words=co::get(co::signs)!=0;
+            c.center(a.top-19,mark==1?(words?"! Quest":"!"):(words?"? Return":"?"),0xffffdb26,a.left+a.width/2);
+        }
+        if(co::get(co::contrast)){
+            c.text(a.left-1,a.top,a.text,ink);c.text(a.left,a.top-1,a.text,ink);
+            c.text(a.left,a.top+1,a.text,ink);c.text(a.left+1,a.top,a.text,ink);
+        }
         c.text(a.left+1,a.top+1,a.text,0xff0b0807);c.text(a.left,a.top,a.text,color);
         order[shown++]=(unsigned char)row;
     }

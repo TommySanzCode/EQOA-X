@@ -92,10 +92,10 @@ int main(int argc,char **argv){
 }
 """
 
-def run(tmp,folder):
+def run(tmp,folder,*,test=TEST,trace=None):
     walk=(HERE/'walk_test.cpp').read_text().split('void draw_model(')[0]
     walk='\n'.join(l for l in walk.splitlines() if not l.startswith(('void sound_placed','void volumes_add','void effects_emit')))
-    (tmp/'test.cpp').write_text(walk+'\n}\nunsigned long long checks,faces;\n'+TEST)
+    (tmp/'test.cpp').write_text(walk+'\n}\nunsigned long long checks,faces;\n'+test)
     region=(folder/'region.cpp').read_text().replace('namespace region {','namespace region {\nunsigned rows,views,queued_count;')
     region=region.replace('const unsigned k=list.id(row);','const unsigned k=list.id(row);++rows;',1)
     region=region.replace('float distance2=distance(box,eye);','++views;float distance2=distance(box,eye);')
@@ -109,6 +109,9 @@ def run(tmp,folder):
          '-I',HERE,'-I',BASE,'-I',HERE.parent/'input','-I',ROOT/'reverse_engineering/native_prototype/zone_walk_link',
          '-I',ROOT/'include',tmp/'test.cpp',BASE/'media.cpp',BASE/'walk_bridge.cpp',BASE/'sky.cpp','-o',exe]
     subprocess.run(cmd,env=ENV,check=True)
+    if trace is not None:
+        subprocess.run([exe,out,trace,'all'],env=ENV,cwd=DATA,check=True)
+        return out.read_bytes()
     dump=HERE/'runs/14n'/('halas-all.bin' if FULL else 'halas.bin')
     dump.parent.mkdir(exist_ok=True)
     fresh=tmp/dump.name

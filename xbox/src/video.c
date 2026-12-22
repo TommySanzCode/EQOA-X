@@ -387,9 +387,9 @@ static void *texture_address(unsigned kind,const Surface *s,TextureInk ink){
     // Use cached RAM for source reads. Never read pixels back from GPU memory.
     static unsigned source_p8[22784/4];
     if(s->bytes<1024||s->bytes>PAGE_BYTES)return NULL;
-    const unsigned char *bits=ink.cloth?cloth_bits(s->texture,s->bytes-1024):NULL;
-    if(ink.cloth&&(!bits||s->bytes>sizeof source_p8))return NULL;
-    unsigned output=bits?4*(s->bytes-1024):s->bytes;
+    const unsigned char *bits=ink.cloth==1?cloth_bits(s->texture,s->bytes-1024):NULL;
+    if((ink.cloth==1&&!bits)||(ink.cloth&&s->bytes>sizeof source_p8))return NULL;
+    unsigned output=ink.cloth?4*(s->bytes-1024):s->bytes;
     // Four choices per hash keep frequently paired textures resident.
     // A generation expires only when its texture page is reused.
     unsigned bucket=(((s->offset>>4)*2654435761u)>>23)^kind;
@@ -419,6 +419,9 @@ static void *texture_address(unsigned kind,const Surface *s,TextureInk ink){
     if(bits){
         if(!media_texture(kind,s,source_p8,sizeof source_p8))return NULL;
         paint_mixed((unsigned*)v,source_p8,s->bytes-1024,bits,ink);
+    }else if(kind==MEDIA_ACTOR&&(ink.cloth==2||ink.first>>24==3)){
+        if(!media_texture(kind,s,source_p8,sizeof source_p8))return NULL;
+        original_upload((unsigned*)v,source_p8,s,ink);
     }else if(ink.first&&kind==MEDIA_ACTOR){
         if(!media_actor_p8(s,source_p8,v,n))return NULL;
         for(unsigned i=0;i<256;i++)((unsigned*)v)[i]=style_rgb(style_rgb(source_p8[i],ink.first),ink.second);
@@ -950,6 +953,14 @@ void draw_model(const Draw *call){
         }
         if(chosen){
             if(pass!=&dressed)dressed=*pass;
+            // A one-layer arm, boot, or robe can replace the skin outright.
+            // Only the actual face slot is a valid replacement for shading.
+            if(call->outfit&&dressed.texture!=base_pass->texture&&dressed.texture!=call->outfit[7].texture){
+                for(unsigned i=0;i<style->count;i++){
+                    unsigned mode=style->part[i].value>>24;
+                    if(mode==3||mode==4)chosen&=~(1u<<i);
+                }
+            }
             ink=style_surface(style,chosen,&dressed);pass=&dressed;
         }
         if(call->kind==MEDIA_ACTOR&&call->pet_paint){
@@ -959,6 +970,11 @@ void draw_model(const Draw *call){
                ((call->pet_paint[0]|call->pet_paint[1])&255)){
                 ink=(TextureInk){call->pet_paint[0],call->pet_paint[1],1};
             }else pet_dress(&dressed,call->pet_rule,call->pet_paint);
+            pass=&dressed;
+        }
+        if(call->kind==MEDIA_ACTOR&&call->emissive&&!phase){
+            if(pass!=&dressed)dressed=*pass;
+            for(int j=0;j<3;j++)dressed.emissive[j]=(call->emissive>>(16-j*8))&255;
             pass=&dressed;
         }
         int dark=0;float expand=0;

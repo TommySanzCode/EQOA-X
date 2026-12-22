@@ -62,6 +62,6 @@ void draw(Canvas &c,bool master){
     dialog_display::frame(c,20,298,600,31,1.f);
     c.prompt(304+top,!n?"B  Leave":master?
         (item?"A  Take   Y  Assign   Black  Abandon   B  Leave":"A  Select    Black  Abandon    B  Leave"):
-        (item?"A  Take        X  Take All        B  Leave":"A  Select        X  Take All        B  Leave"),ivory);
+        (item?"A  Take    X  Take All    [Back]  Inspect    B  Leave":"A  Select        X  Take All        B  Leave"),ivory);
 }
 }

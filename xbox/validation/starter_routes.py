@@ -28,7 +28,10 @@ def records():
     human=re.search(r'd.city==1\?0x(\w+):d.city==2\?0x(\w+):',(SRC/'field.cpp').read_text())
     assert len(masks)==10 and human
     options=[(0,i+1,int(m,16)) for i,m in enumerate(human.groups())]+[(r,0,masks[r]) for r in range(1,10)]
-    server=(ROOT/'server/local/eqoa-server/internal/database/newchar.go').read_text()
+    import sys
+    sys.path.insert(0,str(ROOT/'server'))
+    from prepare import SERVER_DIR
+    server=(SERVER_DIR/'internal/database/newchar.go').read_text()
     block=server.split('var startingAbilities =')[1].split('\n}')[0]
     abilities={int(i):[int(a) for a in ids.split(',')]+[1623] for i,ids in re.findall(r'(\d+):\s*\{([0-9, ]+)\}',block)}
     assert len(abilities)==15

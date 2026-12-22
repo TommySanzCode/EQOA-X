@@ -6,6 +6,7 @@ void choose(Mode mode){
     g.roster_revision=s.roster_stamp;g.roster_id=a.id;g.roster_row=0;
     g.roster_look[0]=a.look.face&3;g.roster_look[1]=a.look.hair[2]&3;
     g.roster_look[2]=a.look.hair[1]&3;g.roster_look[3]=a.look.hair[0]&7;
+    for(auto &v:g.roster_steps)v=none;
     l.which=mode;
 }
 bool handle(unsigned count){
@@ -31,13 +32,29 @@ bool handle(unsigned count){
             return true;
         }
         const bool look=l.which==custom;
-        g.roster_row=cycle(g.roster_row,vertical(),look?4:2);
+        const auto *saved=creation_ui::saved_details(g.roster_id);
+        const creation_ui::LookRows rows(saved,g.roster_steps);
+        const unsigned extra=saved&&saved->race<10?rows.total:0;
+        if(g.roster_row>=4+extra)g.roster_row=0;
+        g.roster_row=cycle(g.roster_row,vertical(),look?4+extra:2);
         if(vertical())return true;
         if(look){
-            auto &v=g.roster_look[g.roster_row];v=cycle(v,horizontal(),g.roster_row==3?8:4);
+            if(g.roster_row<4){
+                auto &v=g.roster_look[g.roster_row];v=cycle(v,horizontal(),g.roster_row==3?8:4);
+            }else if(horizontal()){
+                const unsigned row=rows.order[g.roster_row-4];
+                g.roster_steps[row]=cycle(rows.current(row)->step,horizontal(),rows.count[row]);
+            }
             if(!horizontal()&&hit(A|start)){
-                unsigned req[]={g.roster_id,g.roster_revision,g.roster_look[0],g.roster_look[1],g.roster_look[2],g.roster_look[3]};
-                if(request(PLAY_LOOK,req,sizeof req)){
+                unsigned req[14]={g.roster_id,g.roster_revision,g.roster_look[0],g.roster_look[1],g.roster_look[2],g.roster_look[3]};
+                // ReselectOptions retains unmentioned parts. In particular,
+                // saving a hair edit must never reset a late skin or tattoo.
+                bool changed=false;
+                for(unsigned i=0;i<8;i++){
+                    req[i+6]=extra&&saved->steps[i]!=none&&g.roster_steps[i]!=saved->steps[i]?g.roster_steps[i]:none;
+                    changed|=req[i+6]!=none;
+                }
+                if(request(PLAY_LOOK,req,changed?sizeof req:24)){
                     notes::roster_id=g.roster_id;
                     snprintf(s.status,sizeof s.status,"Entering the world...");root(Page::connect);l.which=2;
                 }
@@ -46,7 +63,7 @@ bool handle(unsigned count){
         }
         if(!hit(A|start))return true;
         if(g.roster_row){
-            if(s.characters[l.cursor].race>=10){hint("This race has a separate appearance system.");return true;}
+            if((saved?saved->race:s.characters[l.cursor].race)>=10){hint("This race has a separate appearance system.");return true;}
             l.which=custom;g.roster_row=0;return true;
         }
         return false; // Enter Game World uses the normal play path.
@@ -74,14 +91,21 @@ void draw(Canvas &c){
         }
         c.prompt(266,"A  Select    B  Cancel");
     }else if(l.which==custom){
-        c.window(22,122,308,218);c.title(34,108,284,"Customize Character");
+        const auto *saved=creation_ui::saved_details(a.id);
+        const creation_ui::LookRows rows(saved,g.roster_steps);
+        const unsigned extra=saved&&saved->race<10?rows.total:0;
+        c.window(22,122,308,218+32*extra);c.title(34,108,284,"Customize Character");
         const char *names[]={"Face","Hair Style","Hair Length","Hair Color"};
         for(unsigned i=0;i<4;i++){
             c.row(40,145+32*i,271,i==g.roster_row);
             char label[48];snprintf(label,sizeof label,"%s    <%u>",names[i],1+g.roster_look[i]);
             c.center(150+32*i,label,ivory,175);
         }
-        c.prompt(293,"A  Save and Play    B  Cancel",gold,175);
+        for(unsigned i=0;i<extra;i++){
+            c.row(40,273+32*i,271,i+4==g.roster_row);
+            c.center(278+32*i,rows.current(rows.order[i])->name,ivory,175);
+        }
+        c.prompt(293+32*extra,"A  Save and Play    B  Cancel",gold,175);
     }else{
         c.window(90,146,460,180);c.title(124,134,392,word(0xdc));
         c.center(175,a.name,gold);c.center(210,l.which==erase?"Delete this character?":"This cannot be undone.");

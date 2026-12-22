@@ -274,11 +274,11 @@ void dress(CostumeLayer *layers,const Player &p,const ActorInfo &info,const Cost
     if((unsigned)info.race<11&&look.face<4)replace(layers[7],wardrobe::face[info.race][info.sex!=0][look.face]);
 }
 #include "cape_fit.inc"
-void draw(const ActorInfo *info,Player *p,const Place &place,const float *mount,unsigned tint,const CostumeLayer *outfit=nullptr,float pitch=0,unsigned body=0,const uint32_t *paint=nullptr,unsigned rule=0,const BodyStyle *style=nullptr){
+void draw(const ActorInfo *info,Player *p,const Place &place,const float *mount,unsigned tint,const CostumeLayer *outfit=nullptr,float pitch=0,unsigned body=0,const uint32_t *paint=nullptr,unsigned rule=0,const BodyStyle *style=nullptr,unsigned emissive=0){
     const Mesh *m=media_mesh(MEDIA_ACTOR,info->offset,info->bytes);
     if(!m)return;
     float size=0;for(int i=0;i<3;i++)size=fmaxf(size,info->high[i]-info->low[i]);
-    Draw d{MEDIA_ACTOR,m,&place,p?p->skeleton:nullptr,p?(int)p->head->bones:0,mount,tint,outfit,level(*info,place.pos),pitch,body,.02f*size,info->offset,p?p->pose_slot:0,nullptr,nullptr,0,paint,0,style};
+    Draw d{MEDIA_ACTOR,m,&place,p?p->skeleton:nullptr,p?(int)p->head->bones:0,mount,tint,outfit,level(*info,place.pos),pitch,body,.02f*size,info->offset,p?p->pose_slot:0,nullptr,nullptr,0,paint,0,style,emissive};
     if(paint&&rule)d.pet_rule=pet_clothing_rule(m);
     pose_bounds::Box box{};
     if(field_view){
@@ -382,7 +382,7 @@ extern "C" void actors_submit(const Creature *who){
             memset(changes,0,sizeof changes);
             dress(changes,*p,*m,c.look,helmet!=nullptr,c.details);
         }
-        draw(m,p,base,nullptr,c.color,c.look.active&&p?changes:nullptr,c.pitch,c.details?shell(c.details->aura[7]):0,c.pet_paint,c.pet_rule,c.style);
+        draw(m,p,base,nullptr,c.color,c.look.active&&p?changes:nullptr,c.pitch,c.details?shell(c.details->aura[7]):0,c.pet_paint,c.pet_rule,c.style,c.emissive);
     }
     if(!p||p->pose_pending)return;
     if(visible&&c.cape){

@@ -4,6 +4,27 @@ constexpr const char *names[]={"Community","Looking for Group","Combat Record","
     "Combat Meter","Active Effects","Group and Target Effects","Combat Statistics"};
 struct Filter {unsigned kind,job,race,low,high;};
 Filter filters{1,0,0,1,60};
+// Filters carry one plus the server ID. Race records may be sparse.
+bool exact_search(){return (s.live_flags&(1u<<29))!=0;}
+unsigned job_entries(){return ((s.live_flags&2)?16u:15u)+unsigned(exact_search()&&s.totem.id==15);}
+unsigned race_entries(){return ((s.live_flags&2)?11u:10u)+(exact_search()?s.race_count:0u);}
+unsigned race_index(unsigned i){
+    unsigned base=(s.live_flags&2)?11u:10u;
+    return i<base?i:exact_search()&&i-base<s.race_count?s.offered[i-base].id+1:0;
+}
+unsigned current_race(){
+    for(unsigned i=0;i<race_entries();++i)if(race_index(i)==filters.race)return i;
+    return 0;
+}
+void valid_filters(){
+    if(filters.job>=((s.live_flags&2)?16u:15u)&&filters.job!=16)filters.job=0;
+    if(filters.job==16&&(!exact_search()||s.totem.id!=15))filters.job=0;
+    filters.race=race_index(current_race());
+}
+const char *race_label(unsigned id){
+    const auto *o=offered_race(id);
+    return id<10?word(races[id].name):o?o->name:"Other";
+}
 unsigned duration_filter;
 unsigned effect_view(bool sorted){
     return unsigned(sorted)|((s.extras&(1u<<28))?duration_filter<<1:0);
@@ -17,6 +38,17 @@ void search_levels(unsigned level){
 }
 unsigned stamp,focus_id=none,slot_page;
 char focus_name[40];
+bool group_focus;
+void refresh_focus(){
+    if(!group_focus||focus_id==none)return;
+    unsigned match=none;
+    for(unsigned i=0;i<s.members;++i)if(!strcmp(s.group[i].name,focus_name)){
+        if(match!=none){focus_id=none;return;}
+        match=s.group[i].id;
+    }
+    focus_id=match;
+    if(const auto *e=find(match);e&&(e->role!=2||strcmp(e->name,focus_name)))focus_id=none;
+}
 bool waiting,restore_directory;
 bool send(unsigned op,unsigned v=0,unsigned p=0,unsigned q=0,const char *note=""){
     struct {unsigned op,v,p,q;char note[96];} cmd{op,v,p,q,{}};
@@ -47,6 +79,12 @@ void keys(){
         if(confirm_code){confirm_code=0;return;}
         if(l.which==16&&picker.edit){picker={};return;}
         if(l.which==24){review={};pop();return;}
+        if(l.which==25){
+            if(!waiting&&r.kind==25&&r.page>=2&&r.page<=4){query(25,47,0,r.serial);return;}
+            send(0);waiting=false;pop();
+            if(l.page==Page::reports)query(15,24,slot_page);
+            return;
+        }
         const unsigned old=l.which;
         if(old==22&&!waiting&&r.kind==22&&(s.extras&update14h)&&(s.extras&(1u<<24))&&send(44,0,r.serial)){
             pop();expect(1);restore_directory=true;return;
@@ -66,13 +104,13 @@ void keys(){
         if(hit(PAD_BLACK)){
             const auto *e=find(g.target);
             if(!e||e->id==focus_id){focus_id=none;hint("Focus cleared.");}
-            else{focus_id=e->id;snprintf(focus_name,sizeof focus_name,"%.39s",e->name);hint("Focus set.");}
+            else{focus_id=e->id;group_focus=e->role==2&&in_group(e->id);snprintf(focus_name,sizeof focus_name,"%.39s",e->name);hint("Focus set.");}
         }else if(hit(PAD_WHITE)&&(s.extras&512))send(13);
         else if(hit(Y)&&(s.extras&256))edit_line(53,95,"Send bug note to host");
         else if(hit(A)){
             if(!l.cursor){
                 if(s.extras&(1u<<24))search_levels(s.player.who.level);
-                open(8);
+                valid_filters();open(8);
             }
             else load(l.cursor+1);
         }
@@ -83,8 +121,12 @@ void keys(){
         const int dx=horizontal();
         if(dx)switch(l.cursor){
             case 0:if(!(s.extras&(1u<<24)))f.kind^=1;break;
-            case 1:f.job=cycle(f.job,dx,(s.live_flags&2)?16:15);break;
-            case 2:f.race=cycle(f.race,dx,(s.live_flags&2)?11:10);break;
+            case 1:{
+                unsigned base=(s.live_flags&2)?16u:15u;
+                unsigned idx=cycle(f.job==16?base:f.job,dx,job_entries());
+                f.job=idx==base?16:idx;break;
+            }
+            case 2:f.race=race_index(cycle(current_race(),dx,race_entries()));break;
             case 3:f.low=1+cycle(f.low-1,dx,f.high);break;
             case 4:f.high=f.low+cycle(f.high-f.low,dx,61-f.low);break;
         }
@@ -106,6 +148,13 @@ void keys(){
         if(send(l.which,l.which==6?g.target:l.which==5?effect_view(by_expiry):0))refresh=g.tick;
     }
     if(l.cursor>=r.count)l.cursor=0;
+    if(l.which==4&&r.kind==4&&r.count&&r.rows[0].code==0x5842140d&&hit(Y|A)){
+        if(hit(Y)){confirm_code=4;confirm_stamp=r.serial;confirm_tick=g.tick;}
+        else if(confirm_code==4&&confirm_stamp==r.serial){
+            confirm_code=0;query(4,4,1,r.serial,0x5842140d);
+        }
+        return;
+    }
     if(l.which==5&&(s.extras&update14f)&&hit(PAD_LT|PAD_RT)){
         duration_filter=cycle(duration_filter,hit(PAD_LT)?-1:1,5);load(5);return;
     }
@@ -138,7 +187,8 @@ void draw(Canvas &c){
         c.center(379,picker.edit?"Custom color":l.which==18&&label[0]=='@'&&strlen(label)>7?label+7:label,gold);
         c.center(401,"Release White to return",ivory);return;
     }
-    c.window(40,60,560,350);c.title(104,48,432,l.which>=9?pages[l.which-9]:names[l.which==8?1:l.which]);
+    c.window(40,60,560,350);const char *hire_tabs[]={"Mercenary","Spell Slots","Spellbook","Saved Spell Sets","Spell Set","Mercenary Loot"};
+    c.title(104,48,432,l.which==25?hire_tabs[r.kind==25&&r.page<=5?r.page:0]:l.which>=9?pages[l.which-9]:names[l.which==8?1:l.which]);
     if(l.which>=9){extra_draw(c);return;}
     auto row=[&](unsigned i,const char *label,unsigned tint=ivory){
         int y=88+int(i-l.first)*31;c.row(63,y,514,l.cursor==i);
@@ -152,8 +202,8 @@ void draw(Canvas &c){
     char line[148];
     if(l.which==8){
         row(0,s.extras&(1u<<24)?"S2 Player Directory":f.kind?"Find a group":"Find players");
-        snprintf(line,sizeof line,"Class     %s",f.job?word(jobs[f.job-1].name):"Any");row(1,line);
-        snprintf(line,sizeof line,"Race     %s",f.race?word(races[f.race-1].name):"Any");row(2,line);
+        snprintf(line,sizeof line,"Class     %s",f.job?creation_ui::job_name(f.job-1):"Any");row(1,line);
+        snprintf(line,sizeof line,"Race     %s",f.race?race_label(f.race-1):"Any");row(2,line);
         snprintf(line,sizeof line,"Minimum level     %u",f.low);row(3,line);
         snprintf(line,sizeof line,"Maximum level     %u",f.high);row(4,line);
         c.center(282,"Left / Right    Change",gold);
@@ -168,7 +218,7 @@ void draw(Canvas &c){
         if(l.which==1&&a.code){
             unsigned job=(a.code>>8)&255,race=(a.code>>16)&255;
             snprintf(line,sizeof line,"%.24s    Lv %u    %s    %s",a.label,a.code&255,
-                race<10?word(races[race].name):"",job<15?word(jobs[job].name):"");
+                race_label(race),creation_ui::job_name(job));
             row(i,line);
         }else row(i,a.label,l.which<=4&&a.code?gold:ivory);
     }
@@ -182,6 +232,12 @@ void draw(Canvas &c){
     }
     if(l.which==3){
         snprintf(line,sizeof line,"Page %u / %u",r.page+1,r.pages?r.pages:1);c.center(340,line,sand);
+    }
+    if(l.which==4&&r.count&&r.rows[0].code==0x5842140d){
+        if(confirm_code==4&&confirm_stamp==r.serial){
+            c.center(339,"Reset your own combat meter?",sand);c.prompt(372,"A  Reset    B  Cancel");
+        }else c.prompt(372,"Y  Reset meter    X  Refresh    B  Back");
+        return;
     }
     if(l.which==5&&(s.extras&edition)){
         if(s.extras&update14f){

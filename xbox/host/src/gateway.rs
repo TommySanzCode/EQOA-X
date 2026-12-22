@@ -72,13 +72,14 @@ const PROTOCOL:u32=0x5842000c;
 const DISCOVERY:u16=20745;
 struct Settings{
     address:SocketAddrV4,name:String,message:String,max:usize,advertise:bool,register:bool,
-    share:String
+    share:String,map:super::navigation::MapSettings
 }
 fn error(s:&str)->io::Error{io::Error::other(s)}
 // The managed session has exactly one pair of back-end endpoints. Do
 // not authenticate or bind the front end if binaries and world disagree.
 fn check_world_ports(yaml:&str,address:SocketAddrV4)->io::Result<()>{
-    for (name,expected) in [("auth_port",super::ACCOUNT_PORT),("game_port",super::WORLD_PORT)]{
+    let (account,world)=super::local_ports();
+    for (name,expected) in [("auth_port",account),("game_port",world)]{
         let mut values=yaml.lines().filter_map(|l|l.split_once(':')).filter(|(k,_)|k.trim()==name)
             .map(|(_,v)|v.split('#').next().unwrap_or("").trim().parse::<u16>().ok());
         if values.next()!=Some(Some(expected))||values.next().is_some(){
@@ -101,7 +102,7 @@ fn wrong_ports_never_open(){
 impl Settings{
     fn read()->io::Result<Self>{
         let mut s=Self{address:SocketAddrV4::new(Ipv4Addr::UNSPECIFIED,20744),name:"Frontiers".into(),
-            message:String::new(),max:32,advertise:true,register:false,share:String::new()};
+            message:String::new(),max:32,advertise:true,register:false,share:String::new(),map:Default::default()};
         for row in fs::read_to_string("host.ini")?.lines(){
             let row=row.trim().trim_start_matches('\u{feff}');
             if row.is_empty()||row.starts_with('#'){continue;}
@@ -115,6 +116,8 @@ impl Settings{
                 "port"=>s.address.set_port(v.parse().ok().filter(|&p|p>0).ok_or_else(||error("Invalid TCP port"))?),
                 "players"=>s.max=v.parse().ok().filter(|p|(1..=256).contains(p)).ok_or_else(||error("Use players = 1 through 256"))?,
                 "lan_discovery"=>s.advertise=v.parse().map_err(|_|error("Use true or false for lan_discovery"))?,
+                "map_shortcut"=>s.map.shortcut=v.parse().map_err(|_|error("Use true or false for map_shortcut"))?,
+                "map_quest_markers"=>s.map.markers=v.parse().map_err(|_|error("Use true or false for map_quest_markers"))?,
                 _=>return Err(error(&format!("Invalid host.ini setting {}",key.trim()))),
             }
         }
@@ -211,6 +214,7 @@ impl Drop for Connection{fn drop(&mut self){self.0.connections.fetch_sub(1,Order
 impl Host{
     pub(super) fn online(&self)->u32{self.online.load(Ordering::Acquire)as u32}
     pub(super) fn capacity(&self)->u32{self.settings.max as u32}
+    pub(super) fn map_settings(&self)->super::navigation::MapSettings{self.settings.map}
     pub(super) fn join(&self)->Online<'_>{
         let n=self.online.fetch_add(1,Ordering::AcqRel)+1;
         println!("Player joined. {n} online.");

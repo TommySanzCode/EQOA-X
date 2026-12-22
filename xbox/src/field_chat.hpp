@@ -4,7 +4,7 @@
 namespace field_chat {
 struct Buffer {
     static constexpr unsigned capacity=32, rows=5;
-    struct Line { unsigned at; char text[192]; };
+    struct Line { unsigned at,color; char text[192]; };
     Line lines[capacity];
     unsigned next,count,seen,skip,stamp;
     int height;
@@ -14,9 +14,9 @@ struct Buffer {
         if(step<0&&skip<limit())++skip;
         if(step>0&&skip)--skip;
     }
-    void append(const char *s,unsigned n,unsigned now){
+    void append(const char *s,unsigned n,unsigned now,unsigned tint=0){
         Line &line=lines[next];
-        line.at=now;
+        line.at=now;line.color=tint?tint:0xffffffffu;
         if(n>=sizeof line.text)n=sizeof line.text-1;
         for(unsigned i=0;i<n;i++)line.text[i]=s[i];
         line.text[n]=0;

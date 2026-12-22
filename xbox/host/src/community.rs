@@ -54,7 +54,7 @@ struct Community {
     board:Vec<String>,parts:Option<Vec<String>>,
     merc:Option<mercmenu::Menu>,field:Option<u8>,requested_slot:u8,
     dye:Option<dyepick::Open>,
-    setting:Option<String>,save:Option<String>,
+    setting:Option<String>,save:Option<String>,remove:Option<String>,
 }
 fn compare(inv:&ItemList,it:&NetItem,class:i32,level:i32)->Rows{
     let mut list=vec![(it.item.name.clone(),0)];
@@ -184,8 +184,11 @@ fn directory_row(b:&[u8])->Option<(String,u32)>{
     Some((name,u32::from_le_bytes([b[2],b[1]&15,b[0]&15,b.get(19).copied().unwrap_or(255)])))
 }
 fn options(data:&[u8])->bool{
-    data.len()==16&&data.starts_with(b"XB14")&&data[4..].iter().zip(b"911199111111")
-        .all(|(d,max)|d.is_ascii_digit()&&d<=max)
+    if !matches!(data.len(),16|32)||!data[4..16].iter().zip(b"911199111111")
+        .all(|(d,max)|d.is_ascii_digit()&&d<=max){return false}
+    if data.len()==16{return data.starts_with(b"XB14")}
+    data.starts_with(b"XB15")&&data[16..].iter().zip([12,12,1,3,1,3,1,3,22,22,22,22,22,1,1,1])
+        .enumerate().all(|(i,(&v,m))|v>=b'A'+u8::from(i<2)&&v<=b'A'+m)
 }
 impl Reports{
     fn merc_page(&mut self,m:&mercmenu::Menu){
@@ -200,6 +203,10 @@ impl Reports{
         if self.extra.revision_g{
             rows.push((["Overview","Build","Stats"][self.extra.merc_tab as usize].into(),0));
             fields.retain(|f|f.page==self.extra.merc_tab);
+        }
+        if self.hire.enabled&&self.extra.merc_tab==0&&m.present{
+            if m.status=="Active"{rows.push(("Spell slots and saved sets".into(),0x1000));}
+            rows.push(("Looting and packs".into(),0x1001));
         }
         for f in fields{
             if !self.extra.revision_g&&self.extra.revision_f&&page!=Some(f.page){
@@ -236,24 +243,44 @@ impl Reports{
         self.extra.directory_pick=None;self.extra.directory=enabled;
         if !enabled{self.extra.players=None;self.extra.pending_list=false;self.extra.directory_details.clear();}
     }
+    fn directory_info(invite:bool,b:&[u8],name:&str)->Rows{
+        let mut info=vec![(name.to_owned(),0),(format!("Level {}",b[2]),0)];
+        if b.len()>=22{info.push((format!("World {}   Zone {}, {}",b[19],b[20],b[21]),0));}
+        if b.len()>=23&&b[22]!=255{info.push((format!("Group size   {}",b[22]),0));}
+        if b.len()>23{
+            let note=string(&b[23..b.len().min(94)]);
+            if !note.is_empty(){info.push((note,0));}
+        }
+        if invite&&b.len()>=19{
+            let id=u32::from_le_bytes(b[15..19].try_into().unwrap());
+            if id!=0&&id!=u32::MAX{info.push(("Invite to group".into(),id));}
+        }
+        info
+    }
+    pub(super) fn search_reply(&mut self,b:&[u8]){
+        if !self.exact_search||self.kind!=1||self.waiting.is_none()
+            ||b.len()<5||num(b,0)!=self.search_seq||b[4]>50||b.len()!=5+23*b[4] as usize{return}
+        let mut rows=Vec::new();let mut details=Vec::new();
+        for p in b[5..].chunks_exact(23){
+            if p[0]>=64||p[1]>=16||p[2]==0||p[2]>60{return;}
+            let Some((name,_))=directory_row(p)else{return;};
+            let row=(name,u32::from_le_bytes([p[2],p[1],p[0],p[19]]));
+            details.push(Self::directory_info(self.extra.revision_g,p,&row.0));
+            rows.push(row);
+        }
+        if self.extra.directory{
+            self.extra.directory_details=details;self.extra.players=Some(rows);self.extra.pending_list=true;
+        }else{self.show(1,&rows);}
+    }
     pub fn directory_event(&mut self,op:u16,b:&[u8]){
+        if self.exact_search{return;}
         if !self.extra.directory||!(self.kind==1||self.kind==22&&self.extra.revision_h){return}
         if op==0x1501&&b.is_empty(){
             self.extra.directory_pick=None;
             self.extra.directory_details.clear();self.extra.players=Some(Vec::new());self.extra.pending_list=true;
         }else if op==0x1500&&let Some(rows)=&mut self.extra.players&&rows.len()<255
             &&let Some(row)=directory_row(b){
-            let mut info=vec![(row.0.clone(),0),(format!("Level {}",b[2]),0)];
-            if b.len()>=22{info.push((format!("World {}   Zone {}, {}",b[19],b[20],b[21]),0));}
-            if b.len()>=23&&b[22]!=255{info.push((format!("Group size   {}",b[22]),0));}
-            if b.len()>23{
-                let note=string(&b[23..b.len().min(94)]);
-                if !note.is_empty(){info.push((note,0));}
-            }
-            if self.extra.revision_g&&b.len()>=19{
-                let id=u32::from_le_bytes(b[15..19].try_into().unwrap());
-                if id!=0&&id!=u32::MAX{info.push(("Invite to group".into(),id));}
-            }
+            let info=Self::directory_info(self.extra.revision_g,b,&row.0);
             self.extra.directory_details.push(info);
             rows.push(row);self.extra.pending_list=true;
         }
@@ -308,9 +335,9 @@ impl Reports{
         s.agree_item_links(true);
         s.agree_spell_effects(if self.extra.more_fx{32}else{24});
         s.agree_number_tags(true);
-        if self.kind==17&&self.waiting.is_some()&&self.extra.setting.is_none()&&self.extra.save.is_none()
+        if self.kind==17&&self.waiting.is_some()&&self.extra.setting.is_none()&&self.extra.save.is_none()&&self.extra.remove.is_none()
             &&let Some(list)=s.account_list.as_ref(){
-            let rows:Rows=list.iter().filter(|a|a.bytes==16&&a.name.starts_with("xb_"))
+            let rows:Rows=list.iter().filter(|a|matches!(a.bytes,16|32)&&a.name.starts_with("xb_"))
                 .map(|a|(a.name.clone(),1)).collect();
             self.show(17,&rows);
         }
@@ -322,7 +349,12 @@ impl Reports{
         }
         for res in std::mem::take(&mut s.account_results){
             if self.kind!=17{continue}
-            if self.extra.save.as_ref()==Some(&res.name)&&res.op==net::session::ACCOUNT_SETTINGS_SAVE{
+            if self.extra.remove.as_ref()==Some(&res.name)&&res.op==net::session::ACCOUNT_SETTINGS_DELETE{
+                self.extra.remove=None;
+                s.account_list=None;
+                if res.status==0&&s.ask_account_sets(){self.wait_for(17);}
+                else{self.status(17,if res.status==0{"Settings deleted."}else{"Could not delete settings."});}
+            }else if self.extra.save.as_ref()==Some(&res.name)&&res.op==net::session::ACCOUNT_SETTINGS_SAVE{
                 self.extra.save=None;
                 self.status(17,if res.status==0{"Settings saved."}else{"Host could not save settings."});
             }else if self.extra.setting.as_ref()==Some(&res.name)&&res.status!=0{
@@ -400,8 +432,10 @@ impl Reports{
                     }
                 }
             },
+            0x7e77|0x1511=>self.hire_event(op,b),
             0x7eff if self.kind==15&&s.merc_menu=>if let Some(m)=mercmenu::Menu::read(b){
                 if self.extra.requested_slot!=m.slot{return;}
+                self.hire=HirePanel{enabled:self.hire_ready&&s.merc_windows,..Default::default()};
                 self.merc_page(&m);self.extra.merc=Some(m);
             },
             0x7e95 if s.dye_picker=>match dyepick::read(b){
@@ -418,6 +452,7 @@ impl Game{
         let r=&mut self.reports;
         let current=r.revision==p&&p!=0;
         match op{
+            47 if current=>r.hire_input(s,v,note),
             16 if r.kind==5&&s.buffs_offer&&current&&v>0=>{
                 if let Some(key)=r.extra.buffs.get(v as usize-1)
                     &&let Some(l)=s.buffs_left(s.now()).iter().find(|a|a.removable&&(a.whose,a.id,a.icon,&a.name)==(key.0,key.1,key.2,&key.3)){
@@ -508,10 +543,13 @@ impl Game{
                 }else{r.status(16,"The dye offer expired.");}
             }
             29=>{
-                r.extra.setting=None;r.extra.save=None;s.account_list=None;
+                r.extra.setting=None;r.extra.save=None;r.extra.remove=None;s.account_list=None;
                 if s.ask_account_sets(){r.wait_for(17);}else{r.status(17,"Settings unavailable.");}
             }
-            30 if note.starts_with("xb_")&&s.account_list.as_ref().is_some_and(|list|list.iter().any(|a|a.name==note&&a.bytes==16))
+            46 if r.kind==17&&current&&v==1&&r.waiting.is_none()&&note.starts_with("xb_")&&note.len()>3
+                &&s.account_list.as_ref().is_some_and(|l|l.iter().any(|a|a.name==note&&matches!(a.bytes,16|32)))
+                &&s.delete_account_set(note)=>{r.extra.remove=Some(note.into());r.wait_for(17);}
+            30 if note.starts_with("xb_")&&s.account_list.as_ref().is_some_and(|list|list.iter().any(|a|a.name==note&&matches!(a.bytes,16|32)))
                 &&s.get_account_set(note)=>{r.extra.setting=Some(note.into());r.wait_for(17);}
             31=>{
                 if let Some((name,data))=note.split_once(' ')&&name.starts_with("xb_")&&name.len()>3&&options(data.as_bytes())
@@ -789,6 +827,9 @@ impl Game{
         for end in 0..b.len(){assert!(parcel(&b[..end]).is_none());}
         assert!(options(b"XB14910199101010"));assert!(!options(b"XB14910199201010"));
         assert!(!options(b"XB1491019910101"));
+        assert!(options(b"XB15910199101010EEAAAAAAAAAAAAAA"));
+        assert!(!options(b"XB15910199101010AEAAAAAAAAAAAAAA"));
+        assert!(!options(b"XB15910199101010EEXAAAAAAAAAAAAA"));
     }
     #[test] fn paired_slots(){
         let mut a=NetItem::default();a.item.wear_slot=14;a.equip_slot=14;a.item.damage=3;

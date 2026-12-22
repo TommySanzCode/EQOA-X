@@ -10,7 +10,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE/'server'))
-from prepare import LOCAL, DB_GZ, DB_SHA, archive, digest, require
+from prepare import SERVER_DIR, LOCAL, WORLD_GZ as DB_GZ, WORLD_SHA as DB_SHA, archive, digest, require
 from build_world import build, tools
 
 SUFFIX = '.exe' if os.name=='nt' else ''
@@ -34,7 +34,7 @@ def seed(path, offline):
 def run_tools(output, iso, offline):
     go,env=tools(True,offline)
     env.update(GOMEMLIMIT='3GiB')
-    server=LOCAL/'eqoa-server'
+    server=SERVER_DIR
     for cmd in ('modelbake','groundbake'):
         subprocess.run([go,'build','-mod=readonly','-buildvcs=false','-trimpath',
             '-o',LOCAL/(cmd+SUFFIX),'./cmd/'+cmd],cwd=server,check=True,env=env)
@@ -52,7 +52,7 @@ def defaults():
     files = {
         'config.yaml':server/'config.yaml','host.ini':server/'host.ini',
         'HOSTING.md':HERE/'HOSTING.md','SOURCES.md':HERE/'SOURCES.md',
-        'LICENSE':LOCAL/'eqoa-server/LICENSE','NOTICE':LOCAL/'eqoa-server/NOTICE',
+        'LICENSE':SERVER_DIR/'LICENSE','NOTICE':SERVER_DIR/'NOTICE',
         'client-license.txt':client/'LICENSE','client-notice.txt':client/'NOTICE',
         'esf-license.txt':LOCAL/'go-eqoa-esf-tools/LICENSE',
         'esf-notice.txt':LOCAL/'go-eqoa-esf-tools/NOTICE',

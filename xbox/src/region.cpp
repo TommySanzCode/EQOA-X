@@ -1,6 +1,7 @@
 // Stream the disc's world/zone BSP trees and room records on demand.
 // The small Xbox working set is selected around the current eye and feet.
 #include "region.hpp"
+#include "world_ids.hpp"
 #include "sight.hpp"
 #include "shadow.hpp"
 #include "occlusion.hpp"
@@ -63,6 +64,9 @@ struct Part {
     int zone;
     const Place *places;
     const Detail *detail;
+    // Room IDs rather than pointers survive compaction. The fixed list
+    // bounds the extra work even when an unusual zone has many portals.
+    uint16_t doors[64],door_count;
 };
 Header header;
 Special specials[256];
@@ -266,7 +270,10 @@ bool valid_tree(const unsigned char *p,unsigned n,unsigned leaf){
     const unsigned nn=word(p,0),nl=word(p,4);
     return nn<=n/24&&nl<=n/leaf&&8+nn*24+nl*leaf<=n;
 }
-constexpr unsigned raw_limit=655360;
+// The Homelands cell with the extra edge actors takes 656,568 bytes
+// including its per-placement LOD records. fits_world still checks all eight
+// allocations against the original shared 4,608 KiB pool.
+constexpr unsigned raw_limit=644*1024;
 unsigned align_bytes(unsigned n){return (n+15u)&~15u;}
 // Eight independently sized blocks share one fixed reservation. All rooms
 // and precomputed bounds stay with their zone. The largest eight in any
@@ -344,6 +351,32 @@ unsigned char *allocate_part(unsigned bytes){
     }
     return size_t(end-head)>=bytes?head:nullptr;
 }
+void index_doors(Part &part,unsigned rooms){
+    part.door_count=0;
+    unsigned n=0,num=0;
+    bool indoor=false,outdoor=false;
+    for(unsigned i=0;i<rooms;i++){
+        const Room &room=part.rooms[i];
+        if(room.version!=2||room.length<44)return;
+        const bool outside=(word(room.data,8)&1)!=0;
+        const unsigned links=word(room.data,36);
+        if(!links)continue;
+        if(n>=64||links>192-num)return;
+        num+=links;
+        unsigned pos=44;
+        for(unsigned j=0;j<links;j++){
+            if(pos+8>room.length)return;
+            unsigned count=word(room.data,pos),to=word(room.data,pos+4);
+            pos+=8;
+            if(to>=rooms||count<3||count>16||count>(room.length-pos)/12)return;
+            pos+=count*12;
+        }
+        if(pos!=room.length)return;
+        part.doors[n++]=uint16_t(i);
+        if(outside)outdoor=true;else indoor=true;
+    }
+    if(indoor&&outdoor)part.door_count=uint16_t(n);
+}
 bool enter(Part &part,int id){
     auto &d=listing[id];
     if(part.zone>=0)zones[part.zone]={};
@@ -363,6 +396,7 @@ bool enter(Part &part,int id){
     }
     if(pos!=end){zones[id]={};return false;}
     for(unsigned i=0;i<d.count;i++)part.objects[i]=object(part.places[i]);
+    index_doors(part,d.rooms);
     part.zone=id;
     return true;
 }
@@ -395,11 +429,95 @@ bool admit(const float *v,unsigned count,const float *m,const Window &from,Windo
 struct Visit {unsigned room;Window win;};
 Visit queue[maxroom*2];
 Window seen[maxroom];
+// VIZone::RenderLeaf (008b0248) visits outdoor rooms directly. Interior
+// objects are submitted through openings in RenderThroughPortals (008b12c0).
+// Give each interior the union of ALL incoming openings, even from rooms
+// that may not themselves be reachable. This deliberately overestimates
+// visibility without increasing traversal depth or touching resident data.
+// Leave the original inside-to-outside traversal and its window stack alone.
+bool entrance(const float *v,unsigned n,const float *eye,const frustum::View &view,Window &out){
+    Window full{-1.f,-view.limit_y,1.f,view.limit_y};
+    float normal[3]={},delta[3]={};
+    const float *last=v+3*(n-1);
+    for(unsigned i=0;i<n;i++){
+        const float *p=v+3*i;
+        // CalcPortalPlane (008b5df0) uses this winding. Subtracting the
+        // first vertex from the summed coordinate keeps remote rooms stable.
+        for(unsigned j=0;j<3;j++){
+            const unsigned a=(j+1)%3,b=(j+2)%3;
+            normal[j]+=(p[a]-last[a])*((p[b]-v[b])+(last[b]-v[b]));
+            delta[j]+=eye[j]-p[j];
+        }
+        last=p;
+    }
+    float side=0,margin=0;
+    for(unsigned j=0;j<3;j++){
+        side+=normal[j]*delta[j];margin+=fabsf(normal[j]);
+    }
+    // Near the plane (the disc uses .02), or for a degenerate doorway,
+    // take the complete frustum. Preserve the 16-line viewport margins.
+    margin*=n*.25f;
+    if(side < -margin)return false;
+    if(!(side>margin)){out=full;return true;}
+    const float *m=view.matrix;
+    for(unsigned i=0;i<n;i++){
+        const float *p=v+3*i;
+        const float z=p[0]*m[3]+p[1]*m[7]+p[2]*m[11]+m[15];
+        if(!(z>1)){out=full;return true;}
+    }
+    // Include guard pixels and allow for differences in matrix order.
+    full={-1.05f,-view.limit_y-.05f,1.05f,view.limit_y+.05f};
+    if(!admit(v,n,m,full,out))return false;
+    out.l-=.025f;out.r+=.025f;out.t-=.025f;out.b+=.025f;
+    return true;
+}
+void outside_windows(const Part &p,const float *eye,const frustum::View &view){
+    for(unsigned i=0;i<p.door_count;i++)seen[p.doors[i]]={1,1,-1,-1};
+    for(unsigned i=0;i<p.door_count;i++){
+        const Room &r=p.rooms[p.doors[i]];
+        unsigned pos=44;
+        for(unsigned left=word(r.data,36);left;left--){
+            unsigned n=word(r.data,pos),dest=word(r.data,pos+4);
+            const auto *vs=reinterpret_cast<const float*>(r.data+pos+8);
+            pos+=8+n*12;
+            if(flags(p,dest)&1)continue;
+            Window a;
+            if(!entrance(vs,n,eye,view,a))continue;
+            auto &w=seen[dest];
+            if(a.l<w.l)w.l=a.l;
+            if(a.t<w.t)w.t=a.t;
+            if(a.r>w.r)w.r=a.r;
+            if(a.b>w.b)w.b=a.b;
+        }
+    }
+}
+bool behind_wall(const Room &room,const Window &w,const Bounds &box,const float *m){
+    // Never exclude a prop reaching into the street or a wall forming
+    // part of the exterior. The containing room is a v2 record.
+    const auto *bounds=reinterpret_cast<const float*>(room.data+12);
+    for(unsigned j=0;j<3;j++)
+        if(!(box.lo[j]>bounds[j]+.05f&&box.hi[j]<bounds[3+j]-.05f))return false;
+    if(w.l>w.r)return true;
+    // Support point of the padded placement on each side of the opening.
+    // Homogeneous comparisons also cover boxes straddling the eye.
+    const float edge[]={w.l,w.r,w.t,w.b};
+    for(unsigned i=0;i<4;i++){
+        const float s=i&1?-1.f:1.f;
+        unsigned k=i/2;
+        float d=s*(m[12+k]-edge[i]*m[15]);
+        for(unsigned j=0;j<3;j++){
+            float q=s*(m[4*j+k]-edge[i]*m[4*j+3]);
+            d+=q*(q<0?box.lo[j]-.25f:box.hi[j]+.25f);
+        }
+        if(d<-.05f)return true;
+    }
+    return false;
+}
 bool portals(const Part &p,int first,const frustum::View &view){
     const auto n=listing[p.zone].rooms;
     const float y=view.limit_y;
-    for(unsigned i=0;i<n;i++)seen[i]={1,y,-1,-y};
     if((unsigned)first>=n||flags(p,first)&1)return true;
+    for(unsigned i=0;i<n;i++)seen[i]={1,y,-1,-y};
     unsigned tail=1;
     queue[0]={(unsigned)first,{-1,-y,1,y}};
     bool outdoors=false;
@@ -484,7 +602,7 @@ extern "C" int media_around(const float *at){
     return 1;
 }
 extern "C" int media_open_world(unsigned id,const float *at){
-    if(id>6)return 0;
+    if(!area_id::stream(id))return 0;
     if(active&&header.world==id)return media_around(at);
     forget_selections();
     active=false;active_count=0;primary=-1;
@@ -656,23 +774,28 @@ static void flush_world(unsigned queued){
 extern "C" void media_render(const float *eye,const float *m,float range){
     blocker_count=0;
     water_used=0;
-    covers.reset(m,active&&header.world<6);
+    covers.reset(m,active&&area_id::playable(header.world));
     unsigned queued=0;
     forward={m[3],m[7],m[11]};
     if(!active)return;
     prepare_scenery(eye,range);
-    const auto &view=frustum::camera(m,header.world<6);
+    const auto &view=frustum::camera(m,area_id::playable(header.world));
     int z=-1;int room=media_room(eye,&z,nullptr);
-    bool outside=true;
+    bool outside=true,outdoor_eye=false;
     for(unsigned i=0;i<active_count;i++){
         Part &part=*order[i];
-        if(part.zone==z){outside=portals(part,room,view);break;}
+        if(part.zone==z){
+            outdoor_eye=(flags(part,unsigned(room))&1)!=0;
+            outside=portals(part,room,view);break;
+        }
     }
     for(unsigned i=0;i<active_count;i++){
         const Part &part=*order[i];
         const auto &info=listing[part.zone];
         if(part.zone!=z&&!outside)continue;
         const Selection list=scenery.range(i,info.count);
+        const bool check_doors=outdoor_eye&&part.zone==z&&part.door_count&&list.end>list.first;
+        if(check_doors)outside_windows(part,eye,view);
         for(unsigned row=list.first;row<list.end;row++){
             const unsigned k=list.id(row);
             const Place &p=part.places[k];
@@ -696,6 +819,9 @@ extern "C" void media_render(const float *eye,const float *m,float range){
             }
             float distance2=distance(box,eye);
             if(distance2>range*range||!view.box(box.lo,box.hi))continue;
+            if(check_doors&&p.kind==1&&p.bytes&&p.room>=0&&unsigned(p.room)<info.rooms&&
+               !(flags(part,p.room)&1)&&word(part.rooms[p.room].data,36)&&
+               behind_wall(part.rooms[p.room],seen[p.room],box,m))continue;
             if(!p.bytes){
                 if(p.kind==0xc300&&p.offset<special_count&&specials[p.offset].id==p.id)
                     volumes_add(&p,&specials[p.offset],part.zone,k);
@@ -721,6 +847,19 @@ extern "C" void media_render(const float *eye,const float *m,float range){
 #ifdef XBOX
     video_world_done();
 #endif
+}
+// Sample only geometry borrowed by this frame. Avoid starting a disk
+// read or changing the walker's collision cache while an attack is drawing.
+extern "C" float media_warning_surface(float x,float y,float z){
+    sight::Segment ray{{x,y+4,z},{0,-8,0},0,1};
+    float at=1;
+    for(unsigned i=0;i<blocker_count;i++){
+        const Object &o=*blockers[i].object;
+        if(x<o.bounds.lo[0]||x>o.bounds.hi[0]||z<o.bounds.lo[2]||z>o.bounds.hi[2]||
+            y+4<o.bounds.lo[1]||y-4>o.bounds.hi[1])continue;
+        ray.local(*blockers[i].place,o.sine,o.cosine).solid(blockers[i].cached(),&at);
+    }
+    return at<1?y+4-at*8:y;
 }
 extern "C" int media_name_hidden(const float *eye,const float *head,const float *foot,float near_depth){
     // Check two heights so a low counter, railing or overhang can leave

@@ -181,5 +181,6 @@ void draw(Canvas &c){
     }
     frame(p);tabs(p,current?current->level:1);rows(p);slots(p,bars);
     details(p,current,g.spell<10?bars[g.spell]:nullptr);
+    if(current)c.prompt(334+top,"Hold [Back]  Inspect",white);
 }
 }

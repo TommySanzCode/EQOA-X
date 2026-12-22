@@ -4,10 +4,10 @@ Use extracted assets only. No service processes or network access are required.
 from pathlib import Path
 import json
 import subprocess
-from prepare import LOCAL, ROOT, go_env
+from prepare import SERVER_DIR,LOCAL, ROOT, go_env
 
 def main():
-    server=LOCAL/'eqoa-server'
+    server=SERVER_DIR
     target=ROOT.parent/'dist/PC/worlds'
     target.mkdir(exist_ok=True,parents=True)
     data=ROOT.parent.parent/'extracted'

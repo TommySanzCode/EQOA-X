@@ -55,12 +55,20 @@ pub(super) struct Market{
     enabled:bool, pub bids:Vec<Bid>, quote:u32, generation:u32, latest:u32,
     pending:Option<(u32,u32,u32,Instant)>, answers:Vec<[u32;4]>,
     lots:Vec<Lot>, stamp:Option<Instant>, expired:bool,
+    articles:Vec<net::dump::AuctionItem>,
 }
 struct Lot{ id:u32, min:u32, buy:u32, count:u32, mode:u32, left:u32, own:bool, escrow:u32 }
 // The world echoes the page identifier verbatim. Reserve this prefix
 // on the private link so unmodified clients receive the stock layout.
 fn page_token(id:u32)->i64{(0x13000000 | (id&0x00ffffff)) as i64}
+// The paired form sells units but displays a whole-lot quote as one
+// exact price. The stock live form rounds such a quote up per item.
+pub(super) fn sale_form(units:bool)->u32{if units{0x5842140d}else{0}}
 impl Market{
+    pub(super) fn article(&self,stamp:u32,row:usize,key:u32)->Option<&net::dump::AuctionItem>{
+        if stamp!=self.generation||self.lots.get(row)?.id!=key{return None}
+        self.articles.get(row).filter(|a|a.lot_id==key as i64)
+    }
     pub fn busy(&self)->bool{self.pending.is_some()}
     fn reply(&mut self,id:u32,status:u32,value:u32){
         if self.answers.len()<64{self.answers.push([id,status,value,self.generation]);}
@@ -115,13 +123,16 @@ impl Market{
             if own{mode|=8;}
             if left==0||next==0{mode|=2;}
             if mode&4!=0{mode|=1;}
-            let lot=Lot{id:key,min:next,buy:row.p2f8 as u32,count:row.quantity as u32,mode,left,own,escrow};
+            // Standing lots allow up to a stack at the fixed buyout. For a
+            // regular lot, quantity is the actual remaining stack.
+            let count=if mode&4!=0{row.item.max_stack.clamp(1,MAX as i64) as u32}else{row.quantity as u32};
+            let lot=Lot{id:key,min:next,buy:row.p2f8 as u32,count,mode,left,own,escrow};
             words(&mut bytes,&[key,lot.count,row.p2f4 as u32,lot.buy,cols[1][i].max(0)as u32,
                 next,left,mode,escrow,bid.map_or(0,|b|b.x08 as u32),row.item.level_req as u32]);
             text(&mut bytes,&row.seller,32);text(&mut bytes,&row.item.name,64);text(&mut bytes,&row.item.desc,128);
             lots.push(lot);
         }
-        self.lots=lots;self.stamp=Some(Instant::now());self.generation=version;self.pending=None;
+        self.articles=rows;self.lots=lots;self.stamp=Some(Instant::now());self.generation=version;self.pending=None;
         packet(out,185,&bytes)
     }
 }
@@ -132,7 +143,7 @@ impl Game{
         let m=&mut self.market;
         if op==0&&key==SIGN{
             if !m.enabled{
-                s.send_op_int(0x7e0b,m.units as u32);
+                s.send_op_int(0x7e0b,sale_form(m.units));
                 m.enabled=true;
             }
             m.reply(id,0,SIGN);return
@@ -169,15 +180,18 @@ impl Game{
                  .signed(f.ceiling as i64).signed(f.wear as i64).signed(f.attack as i64).u8((key!=3) as u8);
             }
         }else{
-            let Some(banker)=t.banker else{return m.reply(id,2,op)};
+            // The original Start submenu permits bidding from the field.
+            // Listing an item still requires the current banker and bank row.
+            if t.banker.is_none()&&(!self.parity.enabled||m.features&1==0){return m.reply(id,2,op)}
             if t.deposit!=i64::from(bank)||price==0||price>MAX||qty==0{return m.reply(id,2,op)}
             if op==2{
+                let Some(banker)=t.banker else{return m.reply(id,2,op)};
                 let Some(it)=t.bank.items.iter().find(|i|i.inv_index==key) else{return m.reply(id,2,op)};
                 let hours=num(b,32);
                 if tag!=m.quote||tag==0||it.quantity<i64::from(qty)||(!m.units&&it.quantity!=i64::from(qty))||
                     num(b,36)!=m.units as u32||it.item.no_trade!=0||
                     it.item.rent==0||i64::from(price)<it.item.value||buy<price||buy>MAX||
-                    bank<(price/100).max(1)||!(12..=72).contains(&hours){return m.reply(id,2,op)}
+                    u64::from(bank)<u64::from((price/100).max(1))*u64::from(if m.units{qty}else{1})||!(12..=72).contains(&hours){return m.reply(id,2,op)}
                 w.u8(5).u32(banker).u32(key).signed(if m.units{i64::from(qty)}else{1}).signed(price as i64).signed(buy as i64).signed((hours*60)as i64);
             }else if op==3||op==4{
                 let Some(lot)=m.lots.iter().find(|l|l.id==key)else{return m.reply(id,2,op)};
@@ -185,8 +199,8 @@ impl Game{
                 if m.generation!=tag||lot.own||lot.mode&2!=0||price<lot.min.min(lot.buy)||
                     m.stamp.is_none_or(|t|t.elapsed().as_secs()>=lot.left as u64*60)||
                     (op==4&&price!=lot.buy)||(op==3&&(price>=lot.buy||price<lot.min))||
-                    (unit&&qty>lot.count&&lot.mode&4==0)||(!unit&&qty!=lot.count)||
-                    (lot.mode&4!=0&&qty!=1){return m.reply(id,2,op)}
+                    qty>lot.count||(!unit&&qty!=lot.count)||
+                    (op==4&&lot.mode&4==0&&qty!=lot.count)||(op!=4&&lot.mode&4!=0){return m.reply(id,2,op)}
                 let order=if unit{qty}else{1};
                 if u64::from(price)*u64::from(order)>bank as u64+lot.escrow as u64{return m.reply(id,2,op)}
                 w.u8(6).signed(key as i64).signed(price as i64).signed(order as i64);

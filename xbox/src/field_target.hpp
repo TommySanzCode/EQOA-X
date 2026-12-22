@@ -14,6 +14,12 @@ inline float priority(float square,float screen_x,bool close,bool dead){
         +(dead?2.f:0.f);
 }
 
+// Optional later-service ordering. Do not change eligibility or centre aim.
+inline float floor_penalty(float height){
+    const float h=fabsf(height);
+    return h<=3.f?0.f:h>=6.f?1.5f:(h-3.f)*.5f;
+}
+
 struct Centre {
     unsigned id=none;
     float best=999999.f;

@@ -8,12 +8,14 @@ use vi::{fpu::F,geom::BBox,flora::QueryTriList};
 use esf::{Library,Container};
 use vi::{flora::{System,FloraScene},fpu::Ee,world::World,vect::Vect3};
 const FILES:[&str;6]=["DATA/TUNARIA","DATA2/RATHE","DATA2/ODUS","DATA2/LAVASTM","DATA2/PLANESKY","DATA3/SECRETS"];
+#[path="../regions.rs"] mod regions;
 fn main()->io::Result<()>{
     let args:Vec<_>=env::args().collect();
     let root=Path::new(&args[1]);
     let dest=Path::new(&args[2]);
     fs::create_dir_all(dest)?;
-    for (id,path) in FILES.iter().enumerate(){
+    let worlds=regions::extra()?.unwrap_or_else(||FILES.iter().enumerate().map(|(i,n)|(i,n.to_string())).collect());
+    for (id,path) in worlds{
         let mut lib=Library::new();
         let mut add=|name:&str|->io::Result<usize>{
             let data=fs::read(root.join(name))?;

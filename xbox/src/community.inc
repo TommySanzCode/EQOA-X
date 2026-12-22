@@ -106,7 +106,7 @@ unsigned refresh,confirm_code,confirm_stamp,confirm_tick,profile,armed,rotation,
 bool greeted;
 constexpr const char *pages[]={"Xbox Community","Gear Comparison","Chat Item Links","Item Details",
     "Mail Attachments","Board of Memories","Mercenaries","Dye and Grooming","Account Options",
-    "Race Options","Report a Crash","Auto-Cast","Server Features","Player Details","Mercenary Options","Review"};
+    "Race Options","Report a Crash","Auto-Cast","Server Features","Player Details","Mercenary Options","Review","Mercenary"};
 bool offered(unsigned k){
     if(k==11)return s.extras&4096;
     if(k==14)return s.extras&16384;
@@ -160,6 +160,11 @@ bool confirm(unsigned code){
 }
 void extended_edit(){
     pop();
+    if(g.edit_kind==58){
+        if(edit_rev==s.report.serial&&l.which==25&&s.report.kind==25&&*g.entry)query(25,47,edit_code,edit_rev,0,g.entry);
+        else if(*g.entry)hint("This hire changed. Choose it again.");
+        return;
+    }
     if(g.edit_kind==56||g.edit_kind==57){
         if(edit_rev!=s.report.serial){hint("This page changed. Try again.");return;}
         if(g.edit_kind==56)query(14,36,edit_code,edit_rev,0,g.entry);
@@ -182,23 +187,29 @@ void extended_edit(){
     auto &a=g.options;
     char buf[64];for(auto &ch:g.entry)if(ch>='A'&&ch<='Z')ch+=32;
     auto vol=[](float x){return unsigned(fminf(9,fmaxf(0,x*9+.5f)));};
-    snprintf(buf,sizeof buf,"xb_%.13s XB14%u%u%u%u%u%u%u%u%u%u%u%u",g.entry,
+    snprintf(buf,sizeof buf,"xb_%.13s XB15%u%u%u%u%u%u%u%u%u%u%u%u",g.entry,
         a.battle_music,a.sound_output,a.third_person,a.pitch_axis,vol(a.fx_volume),vol(a.music_volume),
         a.soft_keyboard,a.damage_disabled,a.faction_disabled,a.loot_disabled,a.auto_attack,a.vibration);
+    character_options::encode(buf+strlen(buf));
     query(17,31,0,0,0,buf);
 }
 void apply_settings(const char *x){
-    if(strlen(x)!=16||memcmp(x,"XB14",4))return;
+    auto display=character_options::live;
+    const bool extended=strlen(x)==32&&!memcmp(x,"XB15",4);
+    if(extended){if(!character_options::decode(x+16,display))return;}
+    else if(strlen(x)!=16||memcmp(x,"XB14",4))return;
     unsigned d[12]={};
     for(int i=0;i<12;i++){
         if(x[4+i]<'0'||x[4+i]>"911199111111"[i])return;
         d[i]=unsigned(x[4+i]-'0');
     }
-    auto &a=g.options;
-    a.battle_music=d[0];a.sound_output=d[1];a.third_person=d[2];a.pitch_axis=d[3];
-    a.fx_volume=d[4]/9.f;a.music_volume=d[5]/9.f;a.soft_keyboard=d[6];
-    a.damage_disabled=d[7];a.faction_disabled=d[8];a.loot_disabled=d[9];a.auto_attack=d[10];a.vibration=d[11];
-    sound_settings(&a);hint(save_preferences(&a)?"Xbox options saved.":"Options changed for this session.");
+    auto a=g.options;
+    a.battle_music=d[0];if(!extended)a.sound_output=d[1];a.third_person=d[2];a.pitch_axis=d[3];
+    a.fx_volume=d[4]/9.f;a.music_volume=d[5]/9.f;if(!extended)a.soft_keyboard=d[6];
+    a.damage_disabled=d[7];a.faction_disabled=d[8];a.loot_disabled=d[9];a.auto_attack=d[10];if(!extended)a.vibration=d[11];
+    if(character_options::store(a,display))hint("Character options saved.");
+    else{g.options=a;character_options::live=display;hint("Options changed for this session.");}
+    sound_settings(&g.options);
     pop();
 }
 constexpr unsigned more[]={20,11,14,15,16,17,18,19,21};
@@ -284,7 +295,26 @@ void extra_keys(){
         if(!picker.alpha)picker.rgba|=255;
         confirm_code=0;return;
     }
+    if(l.which==25){
+        if(r.count&&hit(PAD_LT|PAD_RT)){
+            const unsigned block=cycle(l.cursor/8,hit(PAD_RT)?1:-1,(r.count+7)/8);
+            l.first=l.cursor=block*8;confirm_code=0;return;
+        }
+        if(!r.count||!hit(A))return;
+        unsigned code=r.rows[l.cursor].code;
+        if(!code)return;
+        if(code==0x7000||code==0x7001){
+            edit_code=code;edit_rev=r.serial;
+            edit_line(58,24,code==0x7000?"Save spells as":"Rename the spell set");return;
+        }
+        if(((code>=0x4001&&code<=0x4006)||code==0x410e||code==0x410f)&&!confirm(code))return;
+        query(25,47,code,r.serial);return;
+    }
     if(l.which==15&&(s.extras&update14g)&&hit(X)){query(15,42,0,r.serial);return;}
+    if(l.which==17&&hit(X)&&l.cursor<r.count&&r.rows[l.cursor].code==1){
+        if(confirm(0x50000+l.cursor))query(17,46,1,r.serial,0,r.rows[l.cursor].label);
+        return;
+    }
     if(l.which==17&&hit(Y)){edit_line(54,13,"Save or replace Xbox options named");return;}
     if((l.which==14||l.which==15||l.which==18)&&r.pages&&hit(PAD_LT|PAD_RT)){
         unsigned page=cycle(r.page,hit(PAD_LT)?-1:1,r.pages?r.pages:1);
@@ -306,7 +336,8 @@ void extra_keys(){
         }
         break;
     case 15:
-        if(v>=256&&(s.extras&update14e)){
+        if(v==0x1000||v==0x1001)query(25,47,v,r.serial);
+        else if(v>=256&&(s.extras&update14e)){
             edit_code=v;edit_rev=r.serial;edit_line(57,40,"Mercenary setting (Start to review)");
         }else query(23,25,v,r.serial);
         break;
@@ -395,7 +426,22 @@ void extra_draw(Canvas &c){
             }
         }
     }
-    if(confirm_code&&g.tick-confirm_tick<4500)c.prompt(369,"A  Confirm selection    B  Cancel",gold);
+    if(l.which==25){
+        const char *choice=confirm_code==0x410e?"Destroy cheaper loot when full?":
+            confirm_code==0x410f?"Collect loot from every hire?":
+            confirm_code==0x4001?"Clear all ten spells?":confirm_code==0x4002?"Restore automatic spells?":
+            confirm_code==0x4003?"Clear this slot?":confirm_code==0x4004?"Load this spell set?":
+            confirm_code==0x4005?"Overwrite this saved set?":"Delete this saved set?";
+        if(confirm_code&&g.tick-confirm_tick<4500){
+            c.center(336,choice,gold);c.prompt(369,"A  Confirm       B  Cancel",gold);
+        }else{
+            if(r.count>8){snprintf(line,sizeof line,"%u / %u",l.first/8+1,(r.count+7)/8);c.center(336,line,sand);}
+            c.prompt(369,r.count>8?"LT / RT  Page    A  Select    B  Back":"A  Select     B  Back");
+        }
+        return;
+    }
+    if(l.which==17&&confirm_code>=0x50000)c.prompt(369,"X  Delete this saved set      B  Cancel",gold);
+    else if(confirm_code&&g.tick-confirm_tick<4500)c.prompt(369,"A  Confirm selection    B  Cancel",gold);
     else if(l.which==14&&!r.pages)c.prompt(369,"A  Select    B  Back");
     else if(l.which==14||l.which==15||l.which==18){
         snprintf(line,sizeof line,"%u / %u",r.page+1,r.pages);c.center(333,line,sand);
@@ -404,6 +450,6 @@ void extra_draw(Canvas &c){
     }else if(l.which==16&&r.count&&(s.extras&update14f)&&(r.rows[0].code&2))
         c.prompt(369,has_preview()?"X  Custom   White  Preview   A  Select   B  Back":"X  Custom    A  Select    B  Back");
     else if(l.which==16&&r.count&&(r.rows[0].code>>8))c.prompt(369,"Hold White  Preview    A  Select    B  Back");
-    else c.prompt(369,l.which==17?"A  Load    Y  Save    B  Back":l.which==13?"A  Claim all    B  Back":
+    else c.prompt(369,l.which==17?"A  Load    Y  Save    X  Delete    B  Back":l.which==13?"A  Claim all    B  Back":
         l.which==10||l.which==12||l.which==18||l.which==19?"B  Back":"A  Select    B  Back");
 }

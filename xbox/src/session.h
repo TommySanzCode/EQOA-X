@@ -1,5 +1,7 @@
 #pragma once
 #include <stdint.h>
+#include "world_ids.hpp"
+#include "signals.h"
 #include "walk_bridge.hpp"
 #include "actors.h"
 #include "sky.h"
@@ -13,9 +15,10 @@ enum Requests {
     ACCEPT_TELEPORT, LOOT_ITEM, BUY_ITEM, SELL_ITEM, UNEQUIP_ITEM, REPLY_GROUP,
     CLOSE_COUNTER, DEPOSIT_ITEM, WITHDRAW_ITEM, BANK_MONEY, PET_CONTROL, CHAT_CHANNEL, WHO_REQUEST,
     SIGN_IN, KEEP_ALIVE, TRADE_ACTION, GUILD_ACTION, CONTACT_ACTION, MAIL_ACTION, PROGRESS_ACTION, CRAFT_ACTION,
-    HELP_ACTION, REPAIR_ACTION, GUIDE_ACTION, TEAM_ACTION, MARKET_ACTION, FIELD_CAPS, QUICK_CHOICE, BODY_STATE, PACK_ACTION, SWING_REQUEST, SET_ACTION, DUEL_ACTION, FISH_ACTION, ROSTER_QUERY, PLAY_LOOK, DELETE_HERO, REPORT_ACTION, RACE_QUERY, CREATE_CUSTOM, FIELD_SETTINGS, LIFE_QUERY, COUNTER_QUERY
+    HELP_ACTION, REPAIR_ACTION, GUIDE_ACTION, TEAM_ACTION, MARKET_ACTION, FIELD_CAPS, QUICK_CHOICE, BODY_STATE, PACK_ACTION, SWING_REQUEST, SET_ACTION, DUEL_ACTION, FISH_ACTION, ROSTER_QUERY, PLAY_LOOK, DELETE_HERO, REPORT_ACTION, RACE_QUERY, CREATE_CUSTOM, FIELD_SETTINGS, LIFE_QUERY, COUNTER_QUERY, PARITY_QUERY, DIALOG_REPLY, WORLD_FILES, LOOK_QUERY, WORN_QUERY, MEMBER_QUERY
 };
 enum Responses {
+    CREATION_DETAILS=228, ORIGINAL_STEPS=229, CLASS_LIST=230,
     STATUS=101,SHARD_LIST,CHAR_LIST,WORLD_ENTRY,ENTITY_LIST,MESSAGE,INVENTORY,
     ABILITIES,QUESTS,DIALOG,TELEPORT,ACTION,LEVEL,NAME,ERROR_MSG,CONDITION,
     REFRESH_MENU, TARGET_INFO, SHOP, LOOT, INVITATION, EFFECTS, VAULT, BALANCE, SOUND_CUE,
@@ -27,7 +30,7 @@ enum Responses {
     CRAFT_BOOK, CRAFT_DETAIL, CRAFT_NOTICE, CRAFT_MATERIALS,
     HELP_TOPICS, HELP_LIST, HELP_TEXT, HELP_STATUS, SMITH, QUEST_PROGRESS, QUEST_PINS, GROUP_WAYPOINT,
     TEAM_STATE, RAID_MEMBERS, TEAM_NOTICE, LOOT_ROLLS, LOOT_MASTER, INSPECT_GEAR, INSPECT_ITEM, MOB_INFO,
-    VEHICLE,REGIONAL_WEATHER,REJOINING,CREATE_ERROR,DISCONNECT_REASON,APPEARANCE,ENTITY_UPDATE,PONG,MARKET_REPLY,MARKET_PAGE,BANK_STAMP,FIELD_FLAGS,TARGET_DETAIL,SWING_STATUS,QUICK_MENU,FIELD_RULES,PREPARED_ITEMS,WEAPON_SETS,BID_HISTORY,DUEL_STATE,FISH_WINDOW,ROSTER_READY,REPORT_PAGE,STANDING,REPORT_OPTIONS,NAME_DETAILS,INSTANCE_CAMERA,DUEL_TERMS,LONG_DIALOG,SWING_FACE,PET_COLORS,PICKER_CONTEXT,RACE_LIST,RACE_STEPS,PET_CLOTHING,STYLE_REGIONS,STYLE_LOOKS,WORN_CAPES,FILTER_STATE,LOOT_SNAPSHOT,PACK_QUOTE,SHOP_QUOTE,VAULT_QUOTE
+    VEHICLE,REGIONAL_WEATHER,REJOINING,CREATE_ERROR,DISCONNECT_REASON,APPEARANCE,ENTITY_UPDATE,PONG,MARKET_REPLY,MARKET_PAGE,BANK_STAMP,FIELD_FLAGS,TARGET_DETAIL,SWING_STATUS,QUICK_MENU,FIELD_RULES,PREPARED_ITEMS,WEAPON_SETS,BID_HISTORY,DUEL_STATE,FISH_WINDOW,ROSTER_READY,REPORT_PAGE,STANDING,REPORT_OPTIONS,NAME_DETAILS,INSTANCE_CAMERA,DUEL_TERMS,LONG_DIALOG,SWING_FACE,PET_COLORS,PICKER_CONTEXT,RACE_LIST,RACE_STEPS,PET_CLOTHING,STYLE_REGIONS,STYLE_LOOKS,WORN_CAPES,FILTER_STATE,LOOT_SNAPSHOT,PACK_QUOTE,SHOP_QUOTE,VAULT_QUOTE,CONVERSATION_PAGE,CHAT_COLOR,LOOK_DETAIL,WORN_STATS,BAR_COUNTS,ENCOUNTER_SHAPE,SCENE_LOOKS,ENCOUNTER_NOTICE,MEMBER_CHANGE
 };
 enum { FIELD_VERSION=0x58421402u, BODY_VERSION=0x58421403u };
 enum { LINK_VERSION=0x5842000cu,DEFAULT_PORT=20744 };
@@ -90,6 +93,15 @@ typedef struct {
     uint32_t icon;
     char name[56],desc[156];
 } Skill;
+typedef struct {unsigned seq,kind,stamp,index,id;} LookKey;
+typedef struct {
+    LookKey key;
+    unsigned valid,level,classes,races,flags,hp,maximum;
+    int charges,count,damage,cost;
+    float range;
+    int stats[29];
+    char name[64],desc[1024];
+} LookDetail;
 typedef struct {
     unsigned race,sex,city,profession,face,style,length,color,stats[7];
     char name[24];
@@ -99,6 +111,12 @@ typedef struct {
     int bonus[7];
     char name[32],help[232];
 } RaceOffer;
+typedef struct {
+    unsigned id,wire,like,focus,allowed[2];
+    int bonus[7];
+    char name[32],help[232];
+} ClassOffer;
+typedef struct {unsigned id,race,sex,job,steps[8];} RosterDetails;
 typedef struct {
     unsigned race,sex,row,step,kind,value,size,chip;
     char name[40];
@@ -211,6 +229,7 @@ typedef struct {
     Team team;
     Auction market;
     Regional climate;
+    SceneSignals signals;
     struct {unsigned active,id;float at[3],heading;} ride;
     PartyStatus party[8];unsigned parties,invites_seen;
     unsigned char fingerprint[32];
@@ -221,6 +240,9 @@ typedef struct {
     Character characters[MAX_CHARS];unsigned character_count,roster_stamp;
     RaceOffer offered[54];unsigned race_count,all_classes;
     RaceStep options[768];unsigned option_count;
+    RaceStep original[512];unsigned original_count;
+    ClassOffer totem;
+    RosterDetails saved[32];unsigned saved_count;
     StyleRegion regions[512];unsigned region_count;
     NamedStyle styles[204];unsigned style_count;
     struct CapeRow {unsigned world,id,shape,color;} capes[287];unsigned cape_count;
@@ -230,6 +252,9 @@ typedef struct {
     PetColors colors[255],clothing[255];unsigned color_count,clothing_count;
     struct {unsigned serial,token,kind,slots;PetColors target;} picker;
     unsigned level_gains;
+    LookDetail look;
+    unsigned contributor_quote,contributor_count;
+    struct {unsigned index,id;int stats[29];} contributors[32];
     Gear items[MAX_GEAR];unsigned item_count;
     // Local arrival counters, never serialized.
     unsigned inventory_seq,balance_seq,refusal_seq,skill_seq;
@@ -257,11 +282,12 @@ typedef struct {
     struct {unsigned id,at,duration;} recast[MAX_SKILLS];
     unsigned dead,warp,life;
     char quests[8][256];unsigned quest_count;
-    char chats[10][192];unsigned chat_at;
+    char chats[10][192];unsigned chat_at,chat_color[10];
     unsigned dialog_id;char text[8192],choices[255][208];unsigned choice_count;
     unsigned teleport,action_id[32],action[32],action_tick[32];
     char new_name[24];int hp,max_hp,power,max_power;
     unsigned target_disposition;bool target_info;char target_title[96];
+    bool member_changed;
     unsigned selected,select_nonce,select_seq,target_con,target_race,target_class;
     int player_flag;bool field_caps,retail_caps;
     unsigned filter_state,settings_sent;
@@ -293,6 +319,7 @@ typedef struct {
     unsigned live_flags,unit_sales,bid_request,bid_lot,bid_total,bid_rows;
     struct {char name[28];unsigned price,quantity;} bidders[128];
     unsigned expansion,pack_stamp,prepared[4],prepared_seq;
+    unsigned count_quote,belt_count[8];
     char target_guild[64];
     QuickMenu quick;
     struct {unsigned icon;char name[60];} effects[8];unsigned effect_count;

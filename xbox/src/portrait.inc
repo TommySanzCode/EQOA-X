@@ -7,7 +7,7 @@ struct State {
     Page page;
     unsigned cursor,count,index,step,phase,edit;
     Create draft;
-    unsigned steps[8],race_count,option_count;
+    unsigned steps[8],race_count,option_count,original_count,offered_job;
     Character list[MAX_CHARS];
 };
 alignas(64) unsigned panel[480][640];
@@ -26,6 +26,7 @@ void render(unsigned *pixels,unsigned stride,bool live){
         current.draft=g.draft;
         memcpy(current.steps,g.steps,sizeof current.steps);
         current.race_count=s.race_count;current.option_count=s.option_count;
+        current.original_count=s.original_count;current.offered_job=s.totem.id;
     }else{
         current.count=s.character_count<MAX_CHARS?s.character_count:MAX_CHARS;
         memcpy(current.list,s.characters,current.count*sizeof(Character));

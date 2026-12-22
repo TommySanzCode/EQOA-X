@@ -1,6 +1,7 @@
 // MAP2. Cells are sorted by (row, column), no padding for missing zones.
 // Each zoom level has sixteen-scanline bands across each row of cells.
 #include "atlas.h"
+#include "world_ids.hpp"
 #include "disk.hpp"
 #include <cmath>
 #include <cstdio>
@@ -52,7 +53,7 @@ bool fill(int x,int z,int dim){
 }
 void close(){sheet.close();current=~0u;count=level=0;}
 bool open(unsigned world){
-    if(world>6)return false;
+    if(!area_id::stream(world))return false;
     if(current==world)return count>0;
     close();
     Header h{};

@@ -53,6 +53,26 @@ static unsigned mix_pixel(unsigned a,unsigned b,unsigned t){
     unsigned hi=(((a>>8)&rb)*s+((b>>8)&rb)*t);
     return (lo&rb)|(hi&0xff00ff00);
 }
+void outlined(Canvas &c,int end,int y,const char *msg,unsigned color,float alpha){
+    const int x=end-length(msg);
+    text(c,x-1,y,msg,black,alpha);text(c,x+1,y,msg,black,alpha);
+    text(c,x,y-1,msg,black,alpha);text(c,x,y+1,msg,black,alpha);
+    text(c,x,y,msg,color,alpha);
+}
+void health(Canvas &c,int x,int y,int hp,float alpha){
+    if(hp<0||hp>255)return;
+    char msg[9];snprintf(msg,sizeof msg,"%d%%",(hp*100+127)/255);
+    outlined(c,x,y,msg,character_options::meter(true,white),alpha);
+}
+void amount(Canvas &c,unsigned slot,int row,float alpha){
+    if(!character_options::get(character_options::counts)||!s.pack_quote||s.count_quote!=s.pack_quote)return;
+    unsigned n=s.belt_count[slot];if(n==none)return;
+    char text[16];
+    if(n<10000)snprintf(text,sizeof text,"%u",n);
+    else if(n<1000000)snprintf(text,sizeof text,"%uk",n/1000);
+    else snprintf(text,sizeof text,"%um",n/1000000);
+    outlined(c,622,38+row*32,text,n?white:red,alpha);
+}
 struct Draw {
     Canvas &c;
     const char *name;
@@ -122,6 +142,7 @@ struct Draw {
         const int w=length(label);
         text(c,w<=160?107-w/2:27,y-2,label,black,glow,27,187);
         if(hp>=0)field_hud::gauge(*this,7,30,y+25,selected,field_hud::fraction(hp,255));
+        if(character_options::get(character_options::meters)>=2)health(c,184,y+15,hp,glow);
     }
     void group(float yaw){
         auto &h=g.hud;h.group_on=false;
@@ -190,6 +211,7 @@ void draw(Canvas &c,bool target_only=false){
     const float yaw=atan2f(view.camera_direction[0],view.camera_direction[2]);
     if(!target_only){
         field_hud::player(d,hp,s.power,s.max_power,who.level,s.player.xp,yaw);
+        if(character_options::get(character_options::meters)==3)health(c,225,25,hp,1.f);
         d.group(yaw);
         if(s.duel.running&&s.terms.stamp&&s.terms.world==s.player.world){
             float x,y;
@@ -197,6 +219,8 @@ void draw(Canvas &c,bool target_only=false){
         }
     }
     field_hud::target(d,h.target_on,target_hp,s.target_info?int(s.target_disposition):-1,h.target);
+    if(character_options::get(character_options::meters)&&h.target_on&&(aim||targeting||target_hp>0))
+        health(c,181,390,target_hp,h.target);
     // VIWndGame::OnDrawSelf appends this icon 25 pixels after the face.
     if(targeting&&s.player_flag>0)d.part(211,95+(h.target_on&&s.target_info?25:0),400,-1,h.target);
     if(target_only)return;
@@ -215,6 +239,7 @@ void draw(Canvas &c,bool target_only=false){
             unsigned ids[]={k==4?s.bare_icon:s.weapons[k].icon,k==4?0u:s.weapons[k].badge};
             for(auto id:ids)if(id)if(const auto *p=sheet(id);p&&p->w>=22&&p->h>=22)
                 c.blit(id,599,top+28+i*32,0,0,22,22,22,22,0,opacity(h.list));
+            if(k<4)amount(c,k+4,i,h.list);
         }
         d.part(158,593,181,34,h.list,2,3);
     }else if(g.bars.bar==2){
@@ -231,7 +256,11 @@ void draw(Canvas &c,bool target_only=false){
         d.part(158,593,20,-1,h.list);
         for(int i=0;i<4;++i)d.part(121,593,25+i*32,34,h.list,0,i==3?28:32);
         d.part(158,593,149,34,h.list,2,3);
-        for(unsigned i=0;i<4;++i)d.part(icons[(g.bars.index()+i)%4],599,28+i*32,-1,h.list);
+        for(unsigned i=0;i<4;++i){
+            unsigned key=(g.bars.index()+i)%4;
+            d.part(icons[key],599,28+i*32,-1,h.list);
+            amount(c,key,i,h.list);
+        }
     }else{
         unsigned count=quick_bars::pack(s.spells,s.spell_count,d.quick,g.bars.bar);
         field_hud::ability_list(d,g.bars.index()<count?g.bars.index():0,count,h.list);

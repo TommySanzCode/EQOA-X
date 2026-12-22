@@ -30,6 +30,7 @@ void target_details(Canvas &c){
     if(guild&&*guild)rows[n++]=guild;
     if(race<10)rows[n++]=word(races[race].name);
     if(s.target_info&&*s.target_title)rows[n++]=s.target_title;
+    else if(self)rows[n++]=creation_ui::player_class(who,notes::roster_id);
     else if(job<15)rows[n++]=word(jobs[job].name);
     if(level){
         snprintf(rank,sizeof rank,"%s %u",word(503),level);

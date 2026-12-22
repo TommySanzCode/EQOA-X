@@ -144,7 +144,7 @@ int main(int argc,char **argv){
 }
 '''
 
-def check(folder,work):
+def check(folder,work,trace=None):
     code=(folder/'video.c').read_text()
     probe=(q/'check_scenery.c').read_text().split('// Independent scalar reference')[0]
     parts=[('typedef struct Vertex ','#define MASK'),
@@ -181,7 +181,7 @@ def check(folder,work):
     subprocess.run([tools/'gcc.exe','-std=gnu11','-O2','-ffp-contract=off','-fno-fast-math','-DTEST_NEAR_LAYERS',
                     '-I',folder,'-I',q.parents[1]/'include','-I',work,work/'run.c','-o',exe],env=env,check=True)
     result=work/'views.bin'
-    subprocess.run([exe,q/'runs/14n/halas-all.bin',data/'w0.geo',result],env=env,check=True)
+    subprocess.run([exe,trace or q/'runs/14n/halas-all.bin',data/'w0.geo',result],env=env,check=True)
     return result.read_bytes()
 
 if __name__=='__main__':

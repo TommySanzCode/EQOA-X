@@ -40,8 +40,8 @@ void notice(const char *format,const char *name,const char *place=""){
 }
 void entered(unsigned warp){
     last.read();invite={};question={};
-    if(reconnecting)notice("Rejoined %s.",word(worlds[s.player.world]));
-    else if(!warp||joined_world!=s.player.world)notice("Entering %s.",word(worlds[s.player.world]));
+    if(reconnecting)notice("Rejoined %s.",region_title(s.player.world));
+    else if(!warp||joined_world!=s.player.world)notice("Entering %s.",region_title(s.player.world));
     reconnecting=false;joined_world=s.player.world;
 }
 void membership(){
@@ -56,8 +56,8 @@ void membership(){
             const auto &m=current.rows[i];if(m.id==s.player.who.id)continue;
             const int previous=last.index(m.id);
             if(previous<0)notice("%s joined the group.",m.name);
-            else if(m.world<6&&last.rows[previous].world<6&&m.world!=last.rows[previous].world)
-                notice("%s entered %s.",m.name,word(worlds[m.world]));
+            else if(area_id::playable(m.world)&&area_id::playable(last.rows[previous].world)&&m.world!=last.rows[previous].world)
+                notice("%s entered %s.",m.name,region_title(m.world));
             else if(m.world==none)current.rows[i].world=last.rows[previous].world;
         }
         if(!current.leader&&last.count&&current.count&&last.rows[0].id!=current.rows[0].id)

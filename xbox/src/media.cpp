@@ -1,6 +1,7 @@
 // Read the generated asset streams into bounded native Xbox caches.
 #include "media.h"
 #include "disk.hpp"
+#include "world_ids.hpp"
 #include "mesh_stream.hpp"
 #include "flora.hpp"
 #include <cstdio>
@@ -43,7 +44,7 @@ bool open_zone_assets(unsigned world){
     planted=false;
     ground.close();geometry[MEDIA_FLORA].close();texture[MEDIA_FLORA].close();
     if(!pair(MEDIA_WORLD,stem))return false;
-    if(world<6){
+    if(area_id::playable(world)){
         char path[32];snprintf(path,sizeof path,"data\\g%u.flr",world);
         snprintf(stem,sizeof stem,"g%u",world);
         planted=ground.open(path)&&grass.load(ground)&&pair(MEDIA_FLORA,stem);

@@ -198,10 +198,15 @@ fn write_world(root:&Path,dest:&Path,world:usize,name:&str)->io::Result<()>{
     println!("{name}: {} zones projected into {} map cells, {} bytes",zones.len(),cells.len(),at);
     Ok(())
 }
+#[path="../regions.rs"] mod regions;
 fn main()->io::Result<()> {
     let root=PathBuf::from(env::args().nth(1).unwrap_or("extracted".into()));
     let dest=PathBuf::from(env::args().nth(2).unwrap_or("xbox/dist/EQOA/data".into()));
     fs::create_dir_all(&dest)?;
+    if let Some(extra)=regions::extra()?{
+        for (i,name) in extra{write_world(&root,&dest,i,&format!("{name}.ESF"))?;}
+        return Ok(())
+    }
     for (i,name) in WORLDS.iter().enumerate(){write_world(&root,&dest,i,name)?}
     Ok(())
 }

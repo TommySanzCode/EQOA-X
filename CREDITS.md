@@ -8,7 +8,7 @@ Sony Online Entertainment made EverQuest Online Adventures: Frontiers. The Xbox 
 
 | Project | What EQOA-X uses |
 | --- | --- |
-| [eqoa-server](https://github.com/DabDavis/eqoa-server/tree/9f56aa7275fc20b4d9b4368b54d68e0cc33ec79d) | The Go world server, account and character services, and world conversion commands. The [open-db-20261217 release](https://github.com/DabDavis/eqoa-server/releases/tag/open-db-20261217) supplies the starting community world. |
+| [eqoa-server](https://github.com/DabDavis/eqoa-server/tree/00ad21714794cb5a2582e9a14d8d019582bde804) | The Go world server, account and character services, and world conversion commands. The [open-db-20261219 release](https://github.com/DabDavis/eqoa-server/releases/tag/open-db-20261219) supplies the starting community world. The converter uses the [December 17 snapshot](https://github.com/DabDavis/eqoa-server/releases/tag/open-db-20261217) for equipment and route hints. |
 | [eqoa-rust-client-vanilla](https://github.com/DabDavis/eqoa-rust-client-vanilla/tree/c6c60919702d37254738afdba2a127693e5da0d7) | Disc readers, packet handling, character and inventory logic, combat timing, and references for menus and player actions. The host adapts selected modules for Xbox sessions. |
 | [eqoa-decomp](https://github.com/DabDavis/eqoa-decomp/tree/18509729852a03cc1f766c74729d655175a81d1d) | Reference for client behavior, including scene updates, targeting and the bank and merchant windows. |
 | [eqoa-esf-tools](https://github.com/DabDavis/eqoa-esf-tools/tree/87b79805071076ba45d55834110be9533a2d4f9b) | Go readers used by the server's world converters. The local build directory is named `go-eqoa-esf-tools`. |

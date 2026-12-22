@@ -18,9 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 XBOX = ROOT / "xbox"
 SOUND_AND_TABLES = {
     "dist/EQOA/data/sounds.bin":"b2488349ba5e315b15c193e50c6e0b45e124d2d8da9edff156f42dba29f58031",
-    "dist/EQOA/data/sounds.idx":"e13bd0f61b415d1ed53a4805222fd27a0d5c4206350758bde1b1624ac862d000",
+    "dist/EQOA/data/sounds.idx":"727b1f62aa10dedd5ab83265dba7e0b19ef9308283a02aa280ac7770259f22ca",
     "dist/EQOA/data/title.ui":"dbdb391548123556168a27d824ec5b2c902f7c89c3d6b02fe0ad8cf85d8add98",
-    "src/gear_levels.hpp":"950e967f2f14426cf6daa1d10cf5bbb085d794e2a7e430c957116d4c28eedb0e",
+    "src/gear_levels.hpp":"1ef290ad26b8919fee0ed49dd98b07aa3e8963394f2b162e0f738a21ca3adf71",
     "src/starter_routes.hpp":"3fccbed2b75a69566d12e5ec311a7b6681a5d51bf77627d1eee8752841be59ef",
 }
 
@@ -35,9 +35,11 @@ def runtime_manifest():
         binary = (player / name).read_bytes()
         if not binary.startswith(b"XBEH") or len(binary) < 1024**2:
             raise ValueError(f"Invalid Xbox executable {name}")
-        if file == "client" and b"Graphics revision 0.14.10" not in binary:
+        if file == "client" and b"Graphics revision 0.15.0" not in binary:
             raise ValueError("Unexpected client version")
         expected[name] = receipt[key]
+    import extra_worlds
+    expected.update(extra_worlds.reference())
     streams = json.loads((XBOX / "iso_world.json").read_text())
     for k, h in streams.items():
         if k.startswith("xbox/dist/EQOA/"):
@@ -55,13 +57,14 @@ def runtime_manifest():
         elif src.upper() == "MOVIES/EQOA.PSS":
             expected["movies/eqoa.pss"] = item["sha256"]
     actual = {p.relative_to(player).as_posix() for p in player.rglob("*") if p.is_file()}
-    if len(expected) != 196 or actual != set(expected):
+    if len(expected) != 317 or actual != set(expected):
         raise ValueError(f"Unexpected media inventory. Missing {set(expected)-actual}, extra {actual-set(expected)}")
     return expected
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--iso", type=Path, required=True)
     ap.add_argument("--offline", action="store_true")
     ap.add_argument("--cache-root", type=Path)
     ap.add_argument("--buttons", type=Path)
@@ -79,8 +82,10 @@ def main():
         iso_buttons.build(ROOT, args.buttons)
         iso_frontend.build(ROOT)
         iso_inputs.audio()
-        print("[5/8] Converting six worlds, characters, foliage, UI and maps")
+        print("[5/8] Converting the disc and community worlds, characters, foliage, UI and maps")
         iso_world.build(ROOT)
+        import extra_worlds
+        extra_worlds.convert(ROOT,args.iso)
         iso_inputs.tables()
         sdk.result()
     print("[6/8] Compiling the Xbox launcher and game client")

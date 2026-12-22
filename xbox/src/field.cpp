@@ -29,6 +29,7 @@ void lobby_start(unsigned title_frames);
 bool lobby_screen(unsigned *pixels,unsigned stride,unsigned now);
 namespace {
 using namespace ui;
+const char *region_title(unsigned n){return n<6?word(worlds[n]):area_id::label(n);}
 constexpr unsigned A=RWL_BUTTON_A,B=RWL_BUTTON_B,X=RWL_BUTTON_X,Y=RWL_BUTTON_Y;
 constexpr unsigned start=RWL_BUTTON_START,back=RWL_BUTTON_BACK,none=0xffffffff;
 enum class Page { setup,login,forget,trust,connect,shards,people,create,keyboard,load,play,menu,stats,bag,
@@ -41,14 +42,14 @@ enum class Page { setup,login,forget,trust,connect,shards,people,create,keyboard
                   help_topics,help_history,help_text,help_confirm,smith,smith_ask,
                   atlas,objectives,abandon,marker,share_pin,
                   team,roster,member,team_confirm,summon,ready,rolls,assign,
-                  inspect,inspect_item,creature,pet_info,swap,connection,origin,auction,search_auction,market_list,sell_lot,lot_info,market_confirm,quick_chat,quick_edit,quick_command,duel,fishing,reports };
+                  inspect,inspect_item,creature,pet_info,swap,connection,origin,auction,search_auction,market_list,sell_lot,lot_info,market_confirm,quick_chat,quick_edit,quick_command,duel,fishing,reports,alarm };
 struct Layer {Page page;unsigned cursor,which,first=0;};
 struct Game {
     FrontLaunch options;
     unsigned tick,last,repeat,repeat_key,pressed,held,entered,position,dialog,chat_seen;
     unsigned target,attack,spell,rowskip,depth,dirty;
     unsigned following,body_state,belt_seen;
-    unsigned roster_row,roster_id,roster_revision,roster_look[4];
+    unsigned roster_row,roster_id,roster_revision,roster_look[4],roster_steps[8];
     bool autorun;
     bool ready,inside,initial,first_person;
     bool group_target,back_pending;unsigned back_start;
@@ -56,6 +57,7 @@ struct Game {
     player_camera::Visibility body;
     PlayerPose pose;
     field_hud::State hud;
+    field_hud::StartKey start_key;
     field_chat::Browse browse;
     unsigned inspect_id;
     start_menu::Cursor menu_cursor;
@@ -90,7 +92,7 @@ bool showing(){return int(g.info_until-g.tick)>0;}
 void focus_menu(){
     if(l.page==Page::menu||l.page==Page::journal||l.page==Page::dialog){g.menu_key={};g.menu_cursor.focus(g.tick);}
 }
-void go(Page page,unsigned which=0){l={page,0,which};g.rowskip=0;focus_menu();}
+void go(Page page,unsigned which=0){g.start_key={};l={page,0,which};g.rowskip=0;focus_menu();}
 void root(Page page){
     if(l.page==Page::options)sound_settings(&g.options);
     g.depth=0;go(page);
@@ -111,6 +113,7 @@ void title(){server_end_scan();server_close();sound_close();media_return_title()
 WorldOrder world_order{};
 struct HomeWorld { LastHost host;char name[48]; };
 #include "player_notes.inc"
+#include "character_options.inc"
 void show_worlds(){
     notes::scope=notes::roster_id=0;
     finish_sign_in();root(Page::shards);
@@ -203,6 +206,8 @@ void receive(){
     }
     if(s.stage==CHAR_LIST){world_accepted();notes::restore_order();
         command(ROSTER_QUERY,BODY_VERSION,0);
+        // Older gateways recognise the second query for appearance painting.
+        command(RACE_QUERY,0x58421408,0x5842140d);
         command(RACE_QUERY,0x58421408,0x58421409);
         party_ui::reconnecting=false;g.channel=0;
         s.chat_at=g.chat_seen=0;chat_ui::clear();
@@ -267,6 +272,7 @@ void enter(){
         error("Unable to load the world at your character's location.");return;
     }
     reset_combat_display();notes::enter();
+    if(!s.warp)character_options::enter();
     g.entered=g.tick;g.position=s.position_seq;g.attack=0;g.target=none;
     g.hud={};g.hud.stamp=g.tick;s.target_info=false;s.target_title[0]=0;
     g.following=none;g.autorun=false;
@@ -283,6 +289,7 @@ void enter(){
     command(FIELD_CAPS,FIELD_VERSION,0);
     command(LIFE_QUERY,0x5842140b,0);
     command(COUNTER_QUERY,0x5842140c,0);
+        command(PARITY_QUERY,0x5842140d,0);
     // Old listeners ignore command 42 and never receive an auction action.
     unsigned hello[24]={0,0,0x58421301};
     if(!s.market.ready)request(MARKET_ACTION,hello,sizeof hello);
@@ -317,9 +324,13 @@ unsigned base_race(unsigned race){
 }
 unsigned mask(){
     auto &d=g.draft;
-    if(s.all_classes)return 0x7fff;
-    if(auto o=offered_race(d.race))return o->classes;
+    if(auto o=offered_race(d.race)){
+        unsigned bits=s.all_classes?0x7fff:o->classes;
+        if(s.totem.id==15&&d.race<64&&(s.totem.allowed[d.race/32]&(1u<<(d.race%32))))bits|=1u<<15;
+        return bits;
+    }
     if(d.race>=10)return 0;
+    if(s.all_classes)return 0x7fff;
     return d.city==1?0x7e69:d.city==2?0x76f7:races[d.race].classes;
 }
 void race(){
@@ -360,6 +371,8 @@ void edit_line(unsigned purpose,unsigned length,const char *label,const char *in
     snprintf(g.entry,sizeof g.entry,"%.*s",int(length),initial);
 }
 bool letters_only(){return l.which==1||l.which==5||(l.which==7&&g.letters);}
+void toggle_follow();
+#include "play_time.inc"
 void finish_edit_line();
 constexpr const char keys[]="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,!?'/:-_()@+";
 void type(){
@@ -395,6 +408,7 @@ void type(){
         if(l.which>=2){finish_host(l.which);return;}
         if(l.which==1)snprintf(g.draft.name,sizeof g.draft.name,"%.23s",txt);
         else if(at){
+            if(play_time::local(txt)){secure_erase(g.entry,sizeof g.entry);pop();return;}
             if(!party_ui::chat_allowed(g.channel))return;
             if(!request(CHAT,txt,at)){hint("Message not sent. Try again.");return;}
         }
@@ -446,7 +460,16 @@ bool project(const float *p,float &x,float &y){
 }
 void target(unsigned id){
     const unsigned nonce=s.select_seq%0x7fffffffu+1;
-    if(!command(TARGET,id,nonce))return;
+    bool sent=false;
+    if((s.live_flags&(1u<<29))&&id!=none&&id!=s.player.who.id){
+        for(unsigned i=0;i<s.members;++i)if(s.group[i].id==id){
+            struct {unsigned id,nonce;char name[40];} q{id,nonce,{}};
+            snprintf(q.name,sizeof q.name,"%.39s",s.group[i].name);
+            if(!request(MEMBER_QUERY,&q,sizeof q))return;
+            sent=true;break;
+        }
+    }
+    if(!sent&&!command(TARGET,id,nonce))return;
     s.select_seq=nonce;select_state(&s,id,nonce);
     g.inspect_id=none;g.target=id;g.attack=0;g.attack_seen=s.attack_seq;
 }
@@ -500,6 +523,8 @@ void next_target(bool group){
         bool close=dist<15&&(a*d[0]+c*d[2])>0.65f*sqrtf((a*a+c*c)*(d[0]*d[0]+d[2]*d[2]));
         if(!project(p,x,y)&&!close)continue;
         float score=field_target::priority(dist,x,close,e.gait==14);
+        if(character_options::local&character_options::same_floor)
+            score+=field_target::floor_penalty(p[1]-view.walker[1]);
         unsigned j=count++;
         while(j&&score<choices[j-1].score){choices[j]=choices[j-1];--j;}
         choices[j]={score,e.id};
@@ -531,7 +556,8 @@ bool player_target(const Entity *e){
 }
 bool follow_member(const Entity *e){
     if(!e||e->id==s.player.who.id||e->id==none)return false;
-    for(unsigned i=0;i<s.members;++i)if(s.group[i].id==e->id)return true;
+    for(unsigned i=0;i<s.members;++i)if(s.group[i].id==e->id)
+        return (e->role==2||e->role==3)&&!strcmp(e->name,s.group[i].name);
     return false;
 }
 void toggle_follow(){
@@ -576,7 +602,8 @@ void guide_player(RwlPad &pad){
     if(g.aim.manual){
         float turn,pitch;
         walker_aim_axes(&pad,&turn,&pitch);
-        g.aim.steer(turn,g.options.pitch_axis?-pitch:pitch);
+        const float factor=character_options::speed(true)*.01f;
+        g.aim.steer(turn*factor,g.options.pitch_axis?-pitch:pitch);
         // Manual mode owns both axes. Do not orbit, zoom, or walk beneath it.
         pad={};mode=WALK_LOCKED;
         walker_guide(&pad,mode,nullptr);
@@ -588,21 +615,28 @@ void guide_player(RwlPad &pad){
     walker_speed(s.player.speed*(g.following!=none?1.05f:1));
 }
 namespace quick_chat {bool trigger();void edited();}
+namespace start_entries {void begin();}
 #include "reports.inc"
 #include "instance.inc"
 #include "pack_actions.inc"
 #include "duel.inc"
 #include "fishing.inc"
+void open_map(const char *quest);
 void controls(){
-    if(instance::skip())return;
+    if(instance::skip()){g.start_key={};return;}
+    using Key=field_hud::StartKey;
+    auto key=g.start_key.step(g.tick,hit(start),g.held&start,s.live_flags);
+    if(key!=Key::idle){
+        if(key==Key::waiting)return;
+        if(g.attack&&swing_request(0))g.attack=0;
+        if(key==Key::atlas)open_map(nullptr);else{start_entries::begin();push(Page::menu);}
+        if(!hit(start)&&l.page!=Page::play)sound_ui(13);
+        return;
+    }
     if((s.extras&(1u<<20))&&(g.held&back)&&hit(PAD_L3)){
         g.back_pending=false;
         if(!s.dead&&!s.rooted&&!s.ride.active&&!active_cast()&&!g.aim.manual)walker_jump(s.player.who.race);
         return;
-    }
-    if(hit(start)){
-        if(g.attack&&swing_request(0))g.attack=0;
-        push(Page::menu);return;
     }
     if((s.live_flags&16)&&(g.held&A)&&hit(X)){
         duels::open();return;
@@ -677,9 +711,11 @@ namespace city_guide { void open();void keys(); }
 #include "navigation.inc"
 #include "team.inc"
 #include "social_input.inc"
+#include "start_entries.inc"
 #include "market.inc"
 void finish_edit_line(){
-    if(g.edit_kind>=54&&g.edit_kind<=57)reports::extended_edit();
+    if(g.edit_kind==59){play_time::set(g.entry);secure_erase(g.entry,sizeof g.entry);pop();}
+    else if(g.edit_kind>=54&&g.edit_kind<=58)reports::extended_edit();
     else if(g.edit_kind==53)reports::edited();
     else if(g.edit_kind==52)pack_actions::edited();
     else if(g.edit_kind==50||g.edit_kind==51)quick_chat::edited();
@@ -701,6 +737,8 @@ void choose(const Item &it){
         guild_command(it.msg&15,it.id);return;
     }
     switch((unsigned)it.msg){
+    case 0xa8010000:case 0xa8020000:case 0xa8030000:
+        auction::from_start((unsigned(it.msg)>>16)-0xa801);break;
     case 0x0b090000:squad::assist(false);break;
     case 0x0b0e0006:squad::assist(true);break;
     case 0x02000000:push(Page::bag);break;
@@ -780,6 +818,11 @@ void choose(const Item &it){
         g.confirm_target=it.msg==0x050e0000?s.pet:g.target;push(Page::ask,it.msg);break;
     case 0x0b0e0003:command(GROUP,7,0);root(Page::play);break;
     case 0x0b0e0007:toggle_follow();break;
+    case 0x0b0e0008:play_time::clock();break;
+    case 0x0b0e0009:
+        if(play_time::timer.on)play_time::cancel();
+        else edit_line(59,5,word(1199));
+        break;
     case 0x050a0000:case 0x050b0000:case 0x050c0000:case 0x050d0000:
     case 0x050f0000:case 0x050f1000:{
         if(s.pet==none){hint(word(1021));break;}
@@ -792,15 +835,19 @@ void choose(const Item &it){
 }
 #include "quick_chat.inc"
 #include "counter.inc"
+#include "inspection.inc"
 namespace dialog_display { void keys(); }
 bool merchant_list();
 void modal(RwlPad pad){
+    if(l.page==Page::alarm){if(hit(A|B|start))pop();return;}
     if(l.page==Page::reports){reports::keys();return;}
     if(l.page==Page::fishing){fishing::keys(pad);return;}
     if(l.page==Page::duel){duels::keys();return;}
     if(quick_chat::active()){quick_chat::keys();return;}
     if(l.page==Page::bag&&l.which){pack_actions::keys();return;}
+    if(inspection::input())return;
     if((g.held&back)&&(l.page==Page::bag||merchant_list()))return;
+    if(start_entries::in_auction()&&auction::f.pending)return;
     if(auction::active()){auction::keys();return;}
     if(squad::active()){squad::keys();return;}
     if(l.page==Page::origin){city_guide::keys();return;}
@@ -842,7 +889,7 @@ void modal(RwlPad pad){
         else if(l.cursor<s.people_count&&hit(Y))edit_line(20,23,"Invite Buddy",s.people[l.cursor].name,true);
         break;
     case Page::menu:{
-        const auto &m=menus[l.which];start_menu::move(l.cursor,l.first,vertical(),m.count);
+        const auto &m=start_entries::current();start_menu::move(l.cursor,l.first,vertical(),m.count);
         if(hit(back)){push(Page::connection);return;}
         if(hit(X)){open_map();return;}
         if(hit(Y)){
@@ -897,7 +944,7 @@ void modal(RwlPad pad){
     }
     case Page::stats:
         select(s.effect_count);
-        if(hit(A)){memset(advancement.add,0,sizeof advancement.add);push(Page::train);}
+        if(hit(A)){trainer::open();push(Page::train);}
         break;
     case Page::camp:
         if(hit(A)&&command(CAMP,0,0)){
@@ -951,6 +998,8 @@ bool portrait_view(){
             a.look.hair[1]=g.roster_look[2];a.look.hair[0]=g.roster_look[3];
         }
     }
+    const auto *saved=creating?nullptr:creation_ui::saved_details(a.id);
+    if(saved&&saved->race>=10&&offered_race(saved->race))a.race=saved->race;
     const bool extra=a.race>=10;
     a.race=base_race(a.race);
     if(a.race>=10||!a.model||!media_actor(a.model))return false;
@@ -970,13 +1019,19 @@ bool portrait_view(){
     if(creating&&extra)portrait.scale=media_actor(a.model)->scale*creation_ui::body_scale();
     if(!creating)worn_cape(portrait,a.id,false);
     portrait.style=creating?creation_ui::selected_style(a.model):body_paint(a.name,a.model);
+    if(saved&&saved->race<10&&saved->sex<2){
+        const bool editing=l.which==roster_actions::custom;
+        auto custom=creation_ui::selected_style(a.model,saved,editing?g.roster_steps:nullptr);
+        if(custom||editing)portrait.style=custom;
+    }
     portrait.look=a.look;memcpy(portrait.equipped,a.gear,sizeof a.gear);
     if(a.level>=60){
         bool dark=a.race==2||a.race==5||a.race==9||a.profession==3||a.profession==6||a.profession==11;
         portrait.pos[0]=dark?13.f:-13.f;portrait.pos[2]=-26;
     }
     if(!media_open_world(6,portrait.pos))return false;
-    float h=detail?((creating?l.cursor:g.roster_row)>=2?0.5235988f:0.f):(g.tick-g.portrait_start)*0.0003f;
+    const unsigned slider=creating?l.cursor:g.roster_row;
+    float h=detail?(slider>=2&&slider<4?0.5235988f:0.f):(g.tick-g.portrait_start)*0.0003f;
     float distance=fr[3]*cosf(fr[2]);
     float eye[]={portrait.pos[0]+sinf(h)*distance,fr[0]+sinf(fr[2])*fr[3],portrait.pos[2]+cosf(h)*distance};
     float dir[]={portrait.pos[0]-eye[0],fr[1]-eye[1],portrait.pos[2]-eye[2]};
@@ -987,6 +1042,7 @@ const Appearance *details(unsigned id){
     for(unsigned j=0;j<s.look_count;j++)if(s.looks[j].id==id)return s.looks+j;
     return nullptr;
 }
+#include "encounter_display.inc"
 void draw_scene(){
     draw_background(&view,1);
     scene_phase(3);
@@ -1042,12 +1098,16 @@ void draw_scene(){
         if(e.role==2){a.style=body_paint(e.name,a.model);worn_cape(a,e.id,true);}
         reports::pet_colors(a,tint);
           memcpy(a.attack_type,e.attack_type,2);
-        a.color=0xffffffff;a.gait=e.gait;a.heading=e.heading;a.pitch=e.pitch;
+        a.color=0xffffffff;
+        Appearance lit{};
+        if(e.role<2&&s.signals.count)warnings::dress(a,lit);
+        a.gait=e.gait;a.heading=e.heading;a.pitch=e.pitch;
         memcpy(a.equipped,e.gear,sizeof e.gear);memcpy(a.pos,e.pos,sizeof a.pos);
         if(e.status&1)actors_pose(&a);else animate(a);
     }
     media_render_water();
     scene_phase(5);
+    warnings::world();
     actors_trails();
     spells_frame(&view,g.tick,g.options.vibration);
     fishing::splash();
@@ -1126,7 +1186,8 @@ void bar(Canvas &c,int x,int y,int w,int n,int max,unsigned color){
 #include "field_hud.inc"
 #include "menu_location.hpp"
 void arrival_hint(){
-    menu_location::format(g.menu_location_rows,s.player.world,s.player.pos[0],s.player.pos[2]);
+    if(area_id::extra(s.player.world))menu_location::wrap(g.menu_location_rows,region_title(s.player.world));
+    else menu_location::format(g.menu_location_rows,s.player.world,s.player.pos[0],s.player.pos[2]);
     const auto &row=g.menu_location_rows;
     char label[134];snprintf(label,sizeof label,"%s%s%s",row[0],*row[1]?" ":"",row[1]);
     if(*label)hint(label);
@@ -1138,6 +1199,7 @@ void arrival_hint(){
 #include "chat.inc"
 #include "target_details.inc"
 #include "pack_display.inc"
+#include "trainer_display.inc"
 #include "trade_display.inc"
 #include "social_display.inc"
 #include "origin_guide.inc"
@@ -1165,6 +1227,7 @@ bool item_panel(){
     return l.page==Page::bag||l.page==Page::book||l.page==Page::stats||counter_active()||auction::active()||dealing()||social_display::list_page();
 }
 void overlay(Canvas &c){
+    if(inspection::draw(c))return;
     if(l.page==Page::reports){reports::draw(c);return;}
     if(l.page==Page::fishing){fishing::draw(c);return;}
     if(l.page==Page::duel){duels::draw(c);return;}
@@ -1184,6 +1247,10 @@ void overlay(Canvas &c){
     if(counter_active()){counter_draw(c);return;}
     char buf[180];
     switch(l.page){
+    case Page::alarm:
+        c.window(79,141,482,198);c.title(132,129,376,word(1198));
+        c.wrap(104,178,432,play_time::reminder,5,ivory);
+        c.prompt(296,"A  OK");break;
     case Page::invite:case Page::ask:{
         c.window(104,173,432,150);
         if(l.page==Page::invite)snprintf(buf,sizeof buf,"%s invites you to join a group.",party_ui::invite.name);
@@ -1236,7 +1303,7 @@ extern "C" void format_notice(char *dest,unsigned size,unsigned id,const char *f
 }
 extern "C" void game_init(const FrontLaunch *options,int loaded){
     frontiers_stage[7]=(unsigned)(uintptr_t)&view;
-    g.options=*options;g.ready=loaded;g.initial=true;
+    g.options=*options;character_options::console=g.options;g.ready=loaded;g.initial=true;
     lobby_start(options->title_frames);
     sound_start(options);
     g.first_person=false;
@@ -1262,6 +1329,7 @@ extern "C" void game_loop(RwlPad pad,unsigned now){
     server_tick(now);focus.sync();other.sync();peer.sync();
     if(s.dead||s.position_seq!=g.position)shop_order::ticket={};
     receive();
+    play_time::poll();
     if(g.inside)settings_sync();
     if(g.inside&&life==s.life&&gains!=s.level_gains){
         sound_ui(16); // VIClient case 0x0020, strict level increases only.
@@ -1282,6 +1350,13 @@ extern "C" void game_loop(RwlPad pad,unsigned now){
             g.bars.selected[2]=keep;
         }
         auction::receive();smooth_actors();update_life();guide_update();squad::receive();duels::sync();fishing::sync();
+        if(s.member_changed){
+            s.member_changed=false;g.target=s.selected;g.inspect_id=none;
+            g.attack=0;g.attack_seen=s.attack_seq;
+            if(g.target==none)hint("Group target is no longer available.");
+        }
+        reports::refresh_focus();
+        if(l.page!=Page::play||!pad.valid||g.initial||s.dead)g.start_key={};
         if(l.page!=Page::play||!pad.valid||g.initial||s.dead||g.aim.manual)g.browse={};
         if(!(g.held&A)||!pad.valid||s.dead)g.inspect_id=none;
         if(l.page!=Page::play||g.aim.manual||s.dead||!pad.valid)g.back_pending=false;
@@ -1298,6 +1373,7 @@ extern "C" void game_loop(RwlPad pad,unsigned now){
         const int mode=g.first_person?0:g.options.third_person?2:3;
         const float eye_height=cameras[race<10?race:0].eye;
         walker_style(mode,eye_height);
+        walker_turn_rate(mode,character_options::speed(mode==0));
         if(!pad.valid||!view.supported||s.dead)g.aim={};
         else if(g.aim.tick(now,l.page==Page::play?g.held:0,mode,view.camera_direction,
                            view.walker_heading,view.pitch))walker_end_aim(g.aim.heading);
@@ -1401,6 +1477,7 @@ extern "C" void game_loop(RwlPad pad,unsigned now){
         }
         life_overlay(c);
         squad::hud(c);
+        if(playing)warnings::hud(c);
         overlay(c);
     }
     else if(l.page==Page::people||l.page==Page::create){

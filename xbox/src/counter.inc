@@ -241,6 +241,7 @@ void counter_keys(){
         const unsigned choice=l.cursor;
         l.cursor=0; // VIWndMerchant::Open and VIWndBank::ShowMenu.
         if(choice==count-1)close_counter();
+        else if(!bank&&!choice&&!s.stock_count)hint("I have nothing for sale just now.");
         else if(!bank)push(Page::listing,choice?SELL_ITEM:BUY_ITEM);
         else if(choice==0)push(Page::bank_money);
         else if(choice==1){

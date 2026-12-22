@@ -58,7 +58,7 @@ bool read_frame(unsigned kind,const void *data,unsigned n){
     const auto *b=(const unsigned char*)data;
     unsigned id=kind;
     switch(kind){
-"""+take('case PET_COLORS:', 'case APPEARANCE:')+take('case LEVEL:', 'case NAME:')+take('case RACE_LIST:','case CHAR_LIST:')+take('case TEAM_NOTICE:', 'case LOOT_ROLLS:')+take('case LOOT_SNAPSHOT:', 'case BALANCE:')+take('case PLAYER_DEATH:', 'case RUN_SPEED:')+take('case TELEPORT:', 'case ACTION:')+take('case LONG_DIALOG:', 'case REGIONAL_WEATHER:')+take('case SWING_FACE:', 'case ROOT_STATUS:')+take('case TARGET_INFO:','case EFFECTS:')+"""
+"""+take('case PET_COLORS:', 'case APPEARANCE:')+take('case LEVEL:', 'case NAME:')+take('case RACE_LIST:','case CHAR_LIST:')+take('case TEAM_NOTICE:', 'case LOOT_ROLLS:')+take('case LOOT_SNAPSHOT:', 'case BALANCE:')+take('case PLAYER_DEATH:', 'case RUN_SPEED:')+take('case TELEPORT:', 'case ACTION:')+take('case CONVERSATION_PAGE:', 'case REGIONAL_WEATHER:')+take('case CHAT_COLOR:', 'case INVENTORY:case PACK_QUOTE:')+take('case SWING_FACE:', 'case ROOT_STATUS:')+take('case TARGET_INFO:','case EFFECTS:')+"""
     default:return false;
     }
     return true;
@@ -88,6 +88,7 @@ program+=preview[:preview.index('unsigned refresh,')]+'}\n'
 program+=pack[:pack.index('bool send(')]
 program+=pack[pack.index('bool valid()'):pack.index('void edited()')]
 program+=pack[pack.index('void begin()'):pack.index('} grid;')]+'} grid; }\n'
+program+="namespace notes {unsigned roster_id;} namespace creation_ui {\n"+create[create.index("const RosterDetails *saved_details"):create.index("constexpr unsigned raceHelp[]=")]+"}\n"
 program+=(src/'quick_chat.inc').read_text().split('void draw(Canvas')[0]
 program+=r"""
 }
@@ -173,6 +174,31 @@ int main(int argc,char **argv){
     assert(read_frame(LONG_DIALOG,batch,8196+208*255)&&s.choice_count==255);
     assert(!read_frame(LONG_DIALOG,batch,8196+208*256));
     assert(command(ANSWER,s.dialog_id,255)&&!dialogue.open);
+    {
+        static unsigned pages[15500];
+        pages[1]=LONG_DIALOG;pages[2]=777;
+        assert(!read_frame(CONVERSATION_PAGE,pages,8204)); // reserved serial
+        for(unsigned i=1;i<=32;i++){
+            pages[0]=i;
+            assert(!read_frame(CONVERSATION_PAGE,pages,8205));
+            assert(read_frame(CONVERSATION_PAGE,pages,8204+(i%2?0:255*208)));
+            assert(s.dialog_id==777&&s.choice_count==(i%2?0:255));
+            assert(!command(ANSWER,778,0));
+            assert(command(ANSWER,777,i%2?0:254));
+            assert(tag==DIALOG_REPLY&&length==8&&number(payload)==i&&number(payload,4)==(i%2?0:254));
+            assert(!dialogue.open&&!command(ANSWER,777,0));
+        }
+        pages[0]=0xff3fff3f;
+        strcpy((char*)pages+4,"First");
+        assert(!read_frame(CHAT_COLOR,pages,195));
+        unsigned at=s.chat_at;
+        assert(read_frame(CHAT_COLOR,pages,196)&&s.chat_color[at%10]==0xff3fff3f);
+        assert(!strcmp(s.chats[at%10],"First"));
+        for(unsigned i=0;i<10;i++)assert(read_frame(MESSAGE,pages+1,192));
+        assert(!s.chat_color[at%10]);
+        s.chat_at=0;
+        puts("PASS sequenced Xbox notices and 255-choice replies, stale ID, color and wraparound");
+    }
     // Reproduce QuestEngine.tellLocked followed by askLocked, one network poll.
     memset(batch,0,sizeof batch);tag=0;
     for(unsigned i=0;i<12;i++){

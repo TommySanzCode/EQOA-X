@@ -95,7 +95,7 @@ void draw(Canvas &c){
                 for(unsigned j=0;j<s.parties;j++)if(s.party[j].id==key&&s.party[j].known){
                     zone=s.party[j].zone;hp=s.party[j].hp;break;
                 }
-                cell(370,y,489,zone<6?word(worlds[zone]):"---",ink);
+                cell(370,y,489,region_title(zone),ink);
             }
             if(hp>=0&&hp<=255){
                 c.box(493,y+top+4,77,6,0xff412b29);if(hp)c.box(493,y+top+4,(77*hp+254)/255,6,0xffb43930);

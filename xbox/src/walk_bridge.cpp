@@ -115,7 +115,7 @@ struct Storage {p::Walk walk;r::Camera camera;};
 using Scene=CulledScene;
 struct Session {
     env::Provider environment;Effects effects;Blocking blocking;h::Runtime runtime{1,71,0};ri::Rules<Blocking> rules;
-    Culled culled;Scene scene;r::NativeWork<Scene> work;CulledCameraQuery queries;r::IgnoreEvents wi;r::IgnoreCameraEvents ci;ri::Rates rates{1,2};
+    Culled culled;Scene scene;r::NativeWork<Scene> work;CulledCameraQuery queries;r::IgnoreEvents wi;r::IgnoreCameraEvents ci;ri::Rates rates{1,2};int rate_mode=-1;unsigned rate_percent=100;
     p::Vec3 view{0,0,-1};
     explicit Session(Storage&):environment{region::world},rules{blocking,runtime},culled{},
         scene{{culled},environment},work{scene,{0,-19.6f,0},{0,-1,0}},queries{culled}{}
@@ -163,9 +163,9 @@ bool initial(p::Walk& w,r::Camera& c,const float *at,float heading){
 }
 // Original InitCameraIntermediate gain arithmetic (CLIENT 0x89fb14..0x89fb2c): input gains +0x1f0/+0x1f4 from the
 // +0x250/+0x254 speed parameters, the +0x258/+0x25c damping bases and the inherited 32 ms step, host powf substituted.
-ri::Rates camera_gains(const p::Walk& w){
+ri::Rates camera_gains(const p::Walk& w,float scale=1.f){
     const float y=float(w.i(0))*0.001f;const float fa=std::pow(h::number(0x3c23d70a),y),fr=std::pow(h::number(0x3c23d70a),y);
-    const float angular=h::number(0x3fc90fdb),radial=h::number(0x413c0000);
+    const float angular=h::number(0x3fc90fdb)*scale,radial=h::number(0x413c0000);
     return {(angular-angular*fa)/(fa*y),(radial-radial*fr)/(fr*y)};
 }
 struct Bytes {std::uint32_t forward,side,orbit,pitch,walk_only;};
@@ -311,7 +311,7 @@ extern "C" int walker_enter(unsigned id,const float *at,float heading){
     if(!initial(storage->walk,storage->camera,at,heading))return 0;
     session=new(state_bytes)Session{*storage};
     session->effects.world_id=id;
-    session->rates=camera_gains(storage->walk);reset_view();
+    session->rate_mode=-1;session->rates=camera_gains(storage->walk);reset_view();
     frame_index=failures=0;have_camera=false;
     return 1;
 }
@@ -328,6 +328,17 @@ extern "C" void walker_speed(float speed){
     float walking=speed>0?3.f:0.f;
     if(w.f(0x10)==speed&&w.f(0xc)==walking)return;
     w.setf(0x10,speed);w.setf(0xc,walking);init_intermediate(w);
+}
+// Refresh the two intermediate gains on a change of style or sensitivity.
+// Mode 3 keeps the original body turn so automatic facing is unchanged.
+extern "C" void walker_turn_rate(int mode,unsigned percent){
+    if(!session||(mode!=0&&mode!=2&&mode!=3)||percent<25||percent>300)return;
+    if(session->rate_percent==percent&&session->rate_mode==mode)return;
+    session->rate_mode=mode;session->rate_percent=percent;
+    const float scale=percent==100?1.f:float(percent)/100.f;
+    auto &w=storage->walk;
+    session->rates=camera_gains(w,scale);
+    if(mode!=3){w.setf(0x18,h::number(0x3fc90fdb)*scale);init_intermediate(w);}
 }
 // Apply SetCameraStyle to both dynamic frames before routing the next
 // input. The inherited walk, liquid state and current time are retained.

@@ -4,8 +4,14 @@
 #include "options_blob.hpp"
 #include <xboxkrnl/xboxkrnl.h>
 #include <hal/xbox.h>
+#include <sysinfoapi.h>
 #include <cstdio>
 #include <cstring>
+
+extern "C" unsigned console_minutes(void){
+    SYSTEMTIME t{};GetLocalTime(&t);
+    return t.wHour*60u+t.wMinute;
+}
 
 namespace client {
 bool path(char *dest,unsigned n,const char *leaf,bool save){

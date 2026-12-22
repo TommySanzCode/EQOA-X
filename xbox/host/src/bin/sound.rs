@@ -91,7 +91,9 @@ impl Bank{
         for x in xms{self.xm(x)?;}
         for n in 0..c.nodes.len(){
             let node=c.node(n);if node.ty!=0xb100{continue;}
-            let Some(h)=c.child(n,0xb110)else{continue;};
+            // Frontiers SPELLFX uses B101. Spell opcode 11 names this
+            // sprite, not the child B010 wave. Keep both keys in the bank.
+            let Some(h)=c.child(n,0xb101).or_else(||c.child(n,0xb110))else{continue;};
             let b=c.body(h);if b.len()<4{continue;}
             let word=|i:usize|u32::from_le_bytes(b[i..i+4].try_into().unwrap());
             let id=word(0);

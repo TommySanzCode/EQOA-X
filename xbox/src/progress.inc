@@ -62,18 +62,19 @@ unsigned mastery_rows(unsigned *rows){
     }
     return count;
 }
+#include "trainer.inc"
 void progress_input(){
     auto &p=s.progress;auto &a=advancement;auto &n=p.node;
     if(a.waiting){
         if(hit(B)&&a.waiting>=4&&a.waiting<=6)pop();
         return;
     }
+    if(l.page==Page::train&&trainer::focus())return;
     if(hit(B)){pop();return;}
     switch(l.page){
     case Page::train:{
-        select(7);
         unsigned i=l.cursor,used=used_points();
-        int d=horizontal();
+        int d=i<7?horizontal():0;
         if(d>0&&p.points.training>0&&used<unsigned(p.points.training)){
             int64_t cap=int64_t(p.points.cap)+p.points.bonus[i];
             if(int64_t(s.base[i])+a.add[i]<cap)++a.add[i];
@@ -163,22 +164,9 @@ void progress_draw(Canvas &c){
         c.prompt(250,"Left / Right  1%    Up / Down  10%",sand);
         c.prompt(282,"A  Apply      B  Back",gold);return;
     }
-    c.window(46,68,548,349);
+    if(l.page!=Page::train)c.window(46,68,548,349);
     if(l.page==Page::train){
-        constexpr const char *names[]={"Strength","Stamina","Agility","Dexterity","Wisdom","Intelligence","Charisma"};
-        snprintf(buf,sizeof buf,"Training Points   %d",pt.training-int(used_points()));c.title(135,56,370,buf);
-        c.text(77,106,"Attribute",gold);c.text(244,106,"Base",gold);
-        c.text(322,106,"Current",gold);c.text(430,106,"Cap",gold);c.text(513,106,"Add",gold);
-        for(unsigned j=0;j<7;j++){
-            int y=136+28*j;c.row(67,y,506,l.cursor==j);
-            c.text(82,y+4,names[j],ivory,225);
-            int v[]={s.base[j],s.stats[j],pt.cap+pt.bonus[j],int(a.add[j])};
-            int col[]={262,351,448,531};
-            for(unsigned k=0;k<4;k++){
-                snprintf(buf,sizeof buf,k==3?"+%d":"%d",v[k]);c.center(y+4,buf,k==3?green:sand,col[k]);
-            }
-        }
-        c.prompt(350,"Left / Right  Allocate    X  Reset",gold);c.prompt(377,"A  Review      B  Back",sand);
+        trainer::draw(c);
     }else if(l.page==Page::factions){
         c.title(145,56,350,"Factions");
         unsigned first=l.cursor>7?l.cursor-7:0;

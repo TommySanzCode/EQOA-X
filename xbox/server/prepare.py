@@ -18,17 +18,25 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parent
 LOCAL = ROOT / "local"
-SERVER = "9f56aa7275fc20b4d9b4368b54d68e0cc33ec79d"
+SERVER = "00ad21714794cb5a2582e9a14d8d019582bde804"
+SERVER_DIR = LOCAL / ("eqoa-server-" + SERVER[:7])
+SERVER_ZIP = SERVER_DIR.name + ".zip"
 ESF = "87b79805071076ba45d55834110be9533a2d4f9b"
 GO = "go1.27.5.windows-amd64.zip"
 DB_GZ = "eqoa-open-20261217.db.gz"
 DB_SHA = "de2a87cd14173965e058dde96b48fd86c27a7feeb7da245f5a6993e429aef0b5"
 BASE = "https://codeload.github.com/DabDavis"
+# Keep the historical spawn-export fixture reproducible. Fresh worlds use
+# the newer database, independently of the conversion test fixture.
+WORLD_GZ = "eqoa-open-20261219.db.gz"
+WORLD_SHA = "4f626e8b8b0637aba4e7966e922a95ff36b0e666f0a878108ce3a67ed4d957b1"
 ARCHIVES = {
+    WORLD_GZ: (f"https://github.com/DabDavis/eqoa-server/releases/download/open-db-20261219/{WORLD_GZ}",
+               "8dcdc2a16274054e8afa199f9922fd3ee75e973084357244ad2724f939d5541b"),
     DB_GZ: (f"https://github.com/DabDavis/eqoa-server/releases/download/open-db-20261217/{DB_GZ}",
             "dfb74024e0d84771cfbbe06db80c16d1ed9fa0a89c535cd5023ac7bc1217461e"),
-    "eqoa-server.zip": (f"{BASE}/eqoa-server/zip/{SERVER}",
-                        "398c366430fa22cb1fb3e6e3902e58c8909e5a2721e182c2d9f655487eedd016"),
+    SERVER_ZIP: (f"{BASE}/eqoa-server/zip/{SERVER}",
+                        "c2d983b17c1e6d5ec757901c79a56f6a7c5829e1056553af0095d8f99653fa12"),
     "eqoa-esf-tools.zip": (f"{BASE}/eqoa-esf-tools/zip/{ESF}",
                            "a9220ddac739ecffac6cb2559348450e94718e05e4c45898a989cffa8f1adb4e"),
     GO: (f"https://go.dev/dl/{GO}",
@@ -187,7 +195,7 @@ def main():
     args = parser.parse_args()
     prepare(args.fetch)
     if args.sources or args.build:
-        server = unpack("eqoa-server.zip","eqoa-server-"+SERVER,"eqoa-server",args.fetch)
+        server = unpack(SERVER_ZIP,"eqoa-server-"+SERVER,SERVER_DIR.name,args.fetch)
         unpack("eqoa-esf-tools.zip","eqoa-esf-tools-"+ESF,"go-eqoa-esf-tools",args.fetch)
         go = unpack(GO,"go","go",args.fetch) / "bin" / "go.exe"
         print("Pinned archives verified.",flush=True)

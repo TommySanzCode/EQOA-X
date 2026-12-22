@@ -78,10 +78,11 @@ def run(cmd,folder,env,log):
         proc.check_returncode()
 
 
-def build(dual=False,fixture=None):
+def build(dual=False,fixture=None,*,compiler=None):
     if not (BUILD/'network/network.lib').exists():
         subprocess.run([sys.executable,'-B',HERE/'network/build.py'],check=True)
-    rev = subprocess.check_output(['git','-C',str(SDK),'rev-parse','HEAD'],text=True).strip()
+    rev = (compiler.revision(SDK) if compiler else
+           subprocess.check_output(['git','-C',str(SDK),'rev-parse','HEAD'],text=True).strip())
     require(rev==REVISION,'nxdk revision')
     files = inputs()
     BUILD.mkdir(exist_ok=True)
@@ -102,13 +103,16 @@ def build(dual=False,fixture=None):
         shader(work)
         if fixture:fixture[1](work)
         (work/'build.sh').write_bytes((HERE/'src/build.sh').read_bytes().replace(b'\r\n',b'\n'))
-        env = dict(os.environ,MSYSTEM='MINGW64',CHERE_INVOKING='1',NXDK_DIR=short_posix(SDK),
-                   EQOA_AC97_ANALOG_ONLY="0" if dual else "1",
-                   ZONE_DIR=short_posix(ZONE),PORT_BUILD=short_posix(work))
-        env['PATH']=r'C:\msys64\mingw64\bin;'+env['PATH']
-        log = (fixture[0] if fixture else BUILD)/'build.log'
-        log.write_text('')
-        run(['C:/msys64/usr/bin/bash.exe','--login',short_posix(work/'build.sh')],work,env,log)
+        if compiler:
+            compiler.client(work, SDK, ZONE, dual)
+        else:
+            env = dict(os.environ,MSYSTEM='MINGW64',CHERE_INVOKING='1',NXDK_DIR=short_posix(SDK),
+                       EQOA_AC97_ANALOG_ONLY="0" if dual else "1",
+                       ZONE_DIR=short_posix(ZONE),PORT_BUILD=short_posix(work))
+            env['PATH']=r'C:\msys64\mingw64\bin;'+env['PATH']
+            log = (fixture[0] if fixture else BUILD)/'build.log'
+            log.write_text('')
+            run(['C:/msys64/usr/bin/bash.exe','--login',short_posix(work/'build.sh')],work,env,log)
         image = work/'bin/default.xbe'
         if fixture:
             # The optional validation entry must never replace a player XBE

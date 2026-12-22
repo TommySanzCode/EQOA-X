@@ -132,17 +132,18 @@ void lower(Canvas &c){
 }
 void draw(Canvas &c){
     Paint p{c};
-    const auto &menu=menus[l.which];
+    const auto &menu=start_entries::current();
     p.frame();
     for(unsigned i=l.first;i<menu.count&&i<l.first+start_menu::visible;i++)
         p.row(i-l.first,word(menu.items[i].word),i==l.cursor,g.menu_cursor.alpha);
     p.scroll(l.first,menu.count);
-    if(l.which)p.heading(word(start_data::titles[l.which]));
+    if(start_entries::in_auction())p.heading(word(1672));
+    else if(l.which)p.heading(word(start_data::titles[l.which]));
     else{
         const auto &a=s.player.who;
         char bar[128];
         snprintf(bar,sizeof bar,"%.23s: %s %u %s",a.name,word(503),unsigned(a.level),
-                 a.profession<15?word(jobs[a.profession].name):"");
+                 creation_ui::player_class(a,notes::roster_id));
         p.heading(bar);
     }
     p.stats();

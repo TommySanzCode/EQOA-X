@@ -1,6 +1,6 @@
 // A controller-accessible status page. The optional report contains no
 // host or account identifiers, input strings, player names, chat, or keys.
-#define FRONTIERS_PREVIEW_REVISION "0.14.10"
+#define FRONTIERS_PREVIEW_REVISION "0.15.0"
 // Preserve the costs of the slowest complete HUD interval, even after
 // a long walk rolls the recent frame history over. No extra timer reads.
 struct MeterCosts {

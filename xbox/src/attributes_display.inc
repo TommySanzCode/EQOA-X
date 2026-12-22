@@ -12,7 +12,7 @@ void attributes_draw(Canvas &c){
     char line[128];
     snprintf(line,sizeof line,"%s %u   %s   %s",word(503),unsigned(a.level),
         unsigned(a.race)<10?word(races[a.race].name):offered_race(a.race)?offered_race(a.race)->name:"",
-        unsigned(a.profession)<15?word(jobs[a.profession].name):"");
+        creation_ui::player_class(a,notes::roster_id));
     p.label(225,70,line,lit,false,20,430);
     p.label(115,95,"Attribute",black,false);
     p.label(260,95,"Base",black,false);

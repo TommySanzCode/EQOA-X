@@ -235,10 +235,41 @@ fn signal(out:&mut TcpStream,tag:u16,a:u32,b:u32)->io::Result<()>{
 }
 impl Game {
     pub(super) fn sets_enabled(&self)->bool{self.trade.sets.iter().any(Option::is_some)}
+    // Match barcounts.rs. Zero ammunition is meaningful. Use MAX only
+    // for a slot without a count, never for an empty quiver.
+    fn bar_counts(&self)->[u32;9]{
+        let mut count=[u32::MAX;9];
+        let all=&self.items.items;
+        count[0]=self.counter.bag;
+        let total=|keep:&dyn Fn(&NetItem)->bool|all.iter().filter(|it|keep(it))
+            .map(|it|it.quantity.clamp(0, i32::MAX as i64)as u32)
+            .fold(0u32,u32::saturating_add).min(u32::MAX-1);
+        let live=self.sets_enabled();
+        let ammo=|attack:i64|match attack{
+            7|9=>total(&|it|it.item.wear_slot== -1&&it.item.p18==if attack==7{1}else{2}),
+            _=>u32::MAX,
+        };
+        for it in all{
+            let j=it.quick_slot as usize;
+            if j<4&&inv::fits_quick_slot(it,j,live){
+                count[1+j]=if it.item.max_stack>1{
+                    total(&|x|x.equip_slot<0&&x.item.id==it.item.id)
+                }else{ammo(it.item.attack_type)};
+            }
+        }
+        for (j,set) in self.trade.sets.iter().enumerate(){
+            if let Some((_,pattern,_))=set&&*pattern!=u32::MAX
+                &&let Some(held)=all.iter().find(|i|i.item.id as u32==*pattern){
+                count[5+j]=ammo(held.item.attack_type);
+            }
+        }
+        count
+    }
     pub(super) fn pack_status(&mut self,out:&mut TcpStream)->io::Result<()>{
         if let Some(msg)=self.trade.notice.take(){super::line(out,106,msg)?;}
-        if self.trade.sets_dirty&&self.sets_enabled(){
-            self.trade.sets_dirty=false;
+        if !self.trade.sets_dirty{return Ok(())}
+        self.trade.sets_dirty=false;
+        if self.sets_enabled(){
             let mut b=Vec::new();
             for row in &self.trade.sets{
                 let (label,a,d)=row.as_ref().map_or(("",u32::MAX,u32::MAX),|(name,m,o)|(name.as_str(),*m,*o));
@@ -260,6 +291,7 @@ impl Game {
             words(&mut b,&[vi::ui::icon_id("Fist") as u32]);
             packet(out,193,&b)?;
         }
+        if self.parity.enabled&&self.counter.bag!=0{super::combat::notify(out,223,&self.bar_counts())?;}
         Ok(())
     }
     pub(super) fn gear_action(&mut self,s:&mut Session,b:&[u8]){
@@ -300,6 +332,31 @@ impl Game {
         }
         // Consume this exact list revision once. Only a fresh bag makes it current again.
         t.stamp.set(stamp.wrapping_add(1).max(1));
+    }
+    pub(super) fn equipment_stats(&self,stamp:u32)->Option<Vec<u8>>{
+        if stamp==0||stamp!=self.counter.bag{return None;}
+        let mut b=stamp.to_le_bytes().to_vec();
+        for (index,it) in self.items.items.iter().enumerate().take(256).filter(|(_,it)|it.equip_slot>=0).take(32){
+            let mut stats=[0i32;29];
+            for v in &it.item.stats{
+                if let Some(total)=stats.get_mut(v.id as usize){*total=total.saturating_add(v.value as i32);}
+            }
+            words(&mut b,&[index as u32,it.inv_index]);
+            words(&mut b,&stats.map(|v|v as u32));
+        }
+        Some(b)
+    }
+    pub(super) fn article(&self,kind:u32,stamp:u32,row:usize,key:u32)->Option<&NetItem>{
+        let c=&self.counter;let t=&self.trade;
+        if stamp==0||row>=256{return None;}
+        let items=match kind{
+            1 if c.bag==stamp=>&self.items,
+            2 if c.shop==stamp&&t.shop.is_some()=>&t.wares,
+            3 if c.bank==stamp&&t.banker.is_some()=>&t.bank,
+            4 if t.visible(stamp)=>&t.corpse,
+            _=>return None,
+        };
+        items.items.get(row).filter(|a|a.inv_index==key)
     }
     pub(super) fn bag(&mut self,out:&mut TcpStream)->io::Result<()>{
         self.trade.sets_dirty=true;
@@ -519,4 +576,38 @@ impl Game {
         if self.trade.shop.is_some(){self.renew_counter(out)?;}
         self.bag(out)
     }
+}
+
+#[test]
+fn trainer_and_shortcuts_use_one_bag_revision(){
+    let mut g=Game::default();
+    g.counter.enabled=true;
+    let mut pack=vec![];
+    for (id,kind,qty,slot,attack,quick) in [(1,1,1,-1,0,-1),(2,1,1,18,7,-1),(3,2,9,-1,0,-1),
+            (4,1,22,-1,0,-1),(5,0,1,-1,9,-1),(6,0,4,-1,0,0),(6,0,8,-1,0,-1),(6,0,7,1,0,-1)]{
+        let mut it=NetItem{inv_index:pack.len()as u32,quantity:qty,equip_slot:slot,quick_slot:quick,..Default::default()};
+        it.item.id=id;it.item.p18=kind;it.item.attack_type=attack;
+        it.item.wear_slot=if id==2{15}else{-1};it.item.p4c=2;it.item.max_stack=20;
+        it.item.stats.push(net::dump::ItemStat{id:4,value:12});
+        pack.push(it);
+    }
+    g.items.items=pack;g.counter.encode(107,&g.items.items,100);
+    let stamp=g.counter.bag;
+    let b=g.equipment_stats(stamp).unwrap();
+    assert_eq!(b.len(),4+2*124);assert_eq!(super::num(&b,4),1);assert_eq!(super::num(&b,28),12);
+    assert!(g.equipment_stats(stamp+1).is_none());
+    assert_eq!(g.describe(&[9u32,1,stamp,1,1].map(u32::to_le_bytes).concat()).len(),1272);
+    g.trade.sets[0]=Some(("Bow".into(),2,0));
+    g.trade.sets[2]=Some(("Crossbow".into(),5,0));
+    let bar=g.bar_counts();
+    assert_eq!((bar[1],bar[5],bar[6],bar[7]),(12,23,u32::MAX,9));
+    for (extra,sum) in [(0,1),(-8,1),(42,43)]{
+        g.items.items[3].quantity=extra;assert_eq!(g.bar_counts()[5],sum);
+    }
+    g.items.items[0].quantity=0;g.items.items[3].quantity=0;
+    assert_eq!(g.bar_counts()[5],0);
+    g.trade.sets.swap(0,2);assert_eq!(g.bar_counts()[5],9);
+    g.items.items[4].item.attack_type=10;assert_eq!(g.bar_counts()[5],u32::MAX);
+    g.counter.encode(107,&g.items.items,100);
+    assert!(g.equipment_stats(stamp).is_none());
 }

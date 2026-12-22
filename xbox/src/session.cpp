@@ -1,6 +1,7 @@
 // Private Ethernet service. Small typed commands leave the console. All
 // character and combat results originate in normal PC game session events.
 #include "session.h"
+#include "disk.hpp"
 #include "secure.h"
 #include "sound.h"
 #include <windows.h>
@@ -11,6 +12,10 @@
 #include <lwip/netif.h>
 #include <lwip/dhcp.h>
 #include <lwip/errno.h>
+// lwIP aliases POSIX socket operations with macros, including when
+// invoked as File members below. Network code uses explicit socket calls.
+#undef read
+#undef close
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -48,13 +53,14 @@ template<unsigned N>void copy(char (&dst)[N],const unsigned char *p,unsigned byt
 // position for the actual question from Msg0034, in wire order. Store only
 // the live bytes, never a second complete Link per message on a 64 MB Xbox.
 struct DialogueInbox {
-    struct Waiting {unsigned bytes,base;};
+    struct Waiting {unsigned bytes,base,serial;};
     Waiting wait[12];
     unsigned char pool[12*8196+255*208];
-    unsigned count,used;
+    unsigned count,used,serial;
     bool open;
-    void clear(){open=false;count=used=0;}
-    void show(Link &s,const unsigned char *b,unsigned n,unsigned base){
+    void clear(){open=false;count=used=serial=0;}
+    void show(Link &s,const unsigned char *b,unsigned n,unsigned base,unsigned seq){
+        serial=seq;
         const unsigned stride=base==8196?208:128;
         s.choice_count=(n-base)/stride;
         s.dialog_id=number(b);copy(s.text,b+4,base-4);s.text[base-5]=0;
@@ -63,22 +69,24 @@ struct DialogueInbox {
         }
         open=true;++s.dialog_seq;
     }
-    bool add(Link &s,const unsigned char *b,unsigned n,unsigned base){
-        if(!open){show(s,b,n,base);return true;}
+    bool add(Link &s,const unsigned char *b,unsigned n,unsigned base,unsigned seq=0){
+        if(!open){show(s,b,n,base,seq);return true;}
         // Preserve an already displayed answer even if more messages arrive.
-        if(count>=12||n>sizeof pool-used||(count==11&&n==base)){
+        if(count>=12||n>sizeof pool-used||(!seq&&count==11&&n==base)){
+            // A sequenced page must never be acknowledged without display.
+            if(seq)return false;
             // As on the original, refuse an excess question. Never let a
             // conversation burst tear down the entire network connection.
             if(n!=base){unsigned pair[2]={number(b),255};request(ANSWER,pair,sizeof pair);}
             return true;
         }
-        memcpy(pool+used,b,n);wait[count++]={n,base};used+=n;
+        memcpy(pool+used,b,n);wait[count++]={n,base,seq};used+=n;
         return true;
     }
     void advance(Link &s){
-        open=false;s.choice_count=0;
+        open=false;serial=0;s.choice_count=0;
         if(!count)return;
-        const auto first=wait[0];show(s,pool,first.bytes,first.base);
+        const auto first=wait[0];show(s,pool,first.bytes,first.base,first.serial);
         used-=first.bytes;memmove(pool,pool+first.bytes,used);
         --count;memmove(wait,wait+1,count*sizeof *wait);
     }
@@ -178,7 +186,7 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         s.pack_quote=s.stock_quote=0;
         s.shop_dismissed=false;
         s.attacking=s.rooted=s.dead=s.store_kind=s.warp=s.choice_count=0;
-        select_state(&s,~0u,0);s.player_flag=0;s.field_caps=s.retail_caps=false;s.tracked[0]=0;s.label_count=s.extras=s.hidden_slots=s.report.serial=0;s.fish={};s.duel={};s.intro={};s.terms={};s.unit_sales=s.live_flags=s.has_sets=s.pack_stamp=s.expansion=0;
+        select_state(&s,~0u,0);s.member_changed=false;s.player_flag=0;s.field_caps=s.retail_caps=false;s.tracked[0]=0;s.label_count=s.extras=s.hidden_slots=s.report.serial=0;s.fish={};s.duel={};s.intro={};s.signals={};s.terms={};s.unit_sales=s.live_flags=s.has_sets=s.pack_stamp=s.expansion=0;
         status("Rejoining the world...");break;
     case CREATE_ERROR:{
         if(n!=4)return false;
@@ -213,7 +221,7 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         if(!rows(s.regions,s.region_count,b+4,n-4))return false;
         for(unsigned i=0;i<s.region_count;i++){
             const auto &r=s.regions[i];
-            if(!r.model||r.part.race<10||r.part.race>=64||!valid_part(&r.part))return false;
+            if(!r.model||r.part.race>=64||!valid_part(&r.part))return false;
         }
         break;
     case STYLE_LOOKS:
@@ -263,6 +271,42 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
             r.name[31]=r.help[231]=0;
         }
         break;
+    case CLASS_LIST:
+        static_assert(sizeof(ClassOffer)==316);
+        if(n!=4&&n!=4+sizeof(ClassOffer))return false;
+        if(!s.roster_stamp||number(b)!=s.roster_stamp)break;
+        s.totem={};
+        if(n>4){
+            auto &r=s.totem;
+            memcpy(&r,b+4,sizeof r);
+            if(r.id!=15||r.wire>=15||r.like>=15||r.focus>127||!r.name[0])return false;
+            for(int bonus:r.bonus)if(bonus< -128||bonus>127)return false;
+            r.name[31]=r.help[231]=0;
+        }
+        break;
+    case CREATION_DETAILS:
+        static_assert(sizeof(RosterDetails)==48);
+        if(n<4)return false;
+        if(!s.roster_stamp||number(b)!=s.roster_stamp)break;
+        if(!rows(s.saved,s.saved_count,b+4,n-4))return false;
+        for(unsigned i=0;i<s.saved_count;i++){
+            auto &r=s.saved[i];
+            if(r.race>=64||r.sex>2||r.job>=16)return false;
+            for(auto step:r.steps)if(step!=0xffffffff&&step>255)return false;
+        }
+        break;
+    case ORIGINAL_STEPS:
+        if(n<4)return false;
+        if(!s.roster_stamp||number(b)!=s.roster_stamp)break;
+        if(!rows(s.original,s.original_count,b+4,n-4))return false;
+        for(unsigned i=0;i<s.original_count;i++){
+            auto &p=s.original[i];p.name[39]=0;
+            if(p.race>=10||p.sex>1||p.row>=8||p.step>255||p.kind!=2||
+               (p.value&&p.value>>24!=3&&p.value>>24!=4))return false;
+            if(p.step&&(!i||s.original[i-1].race!=p.race||s.original[i-1].sex!=p.sex||
+                s.original[i-1].row!=p.row||s.original[i-1].step+1!=p.step))return false;
+        }
+        break;
     case RACE_STEPS:
         static_assert(sizeof(RaceStep)==72);
         if(n<4)return false;
@@ -279,6 +323,7 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         if(n!=8||number(b)!=BODY_VERSION||!number(b,4))return false;
         s.roster_stamp=number(b,4);break;
     case CHAR_LIST:
+        s.saved_count=s.original_count=0;s.totem={};
         s.roster_stamp=s.race_count=s.all_classes=s.option_count=s.region_count=0;
         s.creating=0;
         if(!rows(s.characters,s.character_count,b,n))return false;
@@ -288,7 +333,7 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         dialogue.clear();received_count=0;
         if(n!=sizeof(Entry))return false;
         memcpy(&s.player,b,n);s.player.who.name[31]=0;
-        if(s.player.world>=6)return false;
+        if(!area_id::playable(s.player.world))return false;
         if(!std::isfinite(s.player.heading)||!std::isfinite(s.player.speed))return false;
         for(float f:s.player.pos)if(!std::isfinite(f))return false;
         s.color_count=s.clothing_count=0;s.picker={};s.level_gains=0;
@@ -300,7 +345,7 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         s.ride={};
         memset(s.recast,0,sizeof s.recast);s.cast_at=s.hit_at=s.local_cast.duration=0;
         memset(s.action_tick,0,sizeof s.action_tick);
-        select_state(&s,~0u,0);s.player_flag=0;s.field_caps=s.retail_caps=false;s.tracked[0]=0;s.label_count=s.extras=s.hidden_slots=s.report.serial=0;s.fish={};s.duel={};s.intro={};s.terms={};s.unit_sales=s.live_flags=s.has_sets=s.pack_stamp=s.expansion=0;
+        select_state(&s,~0u,0);s.member_changed=false;s.player_flag=0;s.field_caps=s.retail_caps=false;s.tracked[0]=0;s.label_count=s.extras=s.hidden_slots=s.report.serial=0;s.fish={};s.duel={};s.intro={};s.signals={};s.terms={};s.unit_sales=s.live_flags=s.has_sets=s.pack_stamp=s.expansion=0;
         s.quick={};s.market={};s.life++;s.position_seq++;s.teleport=0;s.stage=id;break;
     case TEAM_STATE:{
         auto &t=s.team;
@@ -563,6 +608,7 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
             format_notice((char*)page+4,2048,625,nullptr,0);
             return dialogue.add(s,page,sizeof page,2052);
         }
+        s.chat_color[s.chat_at%10]=0;
         format_notice(s.chats[s.chat_at++%10],192,number(b),(const char*)(b+4),(n-4)/64);
         break;
     }
@@ -579,7 +625,31 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         }
         break;
     }
+    case WORN_STATS:{
+        static_assert(sizeof s.contributors[0]==124&&WORN_QUERY==64&&WORN_STATS==222);
+        if(n<4||!number(b))return false;
+        if(number(b)!=s.pack_quote)break;
+        if(!rows(s.contributors,s.contributor_count,b+4,n-4))return false;
+        for(unsigned j=0;j<s.contributor_count;++j){
+            const auto &row=s.contributors[j];
+            if(row.index>=s.item_count||s.items[row.index].id!=row.id||s.items[row.index].equip<0)return false;
+        }
+        s.contributor_quote=number(b);break;
+    }
+    case LOOK_DETAIL:{
+        static_assert(LOOK_QUERY==63&&LOOK_DETAIL==221&&sizeof(LookDetail)==1272);
+        if(n<24||!number(b)||number(b,4)<1||number(b,4)>6)return false;
+        if(number(b,20)>1||n!=(number(b,20)?sizeof(LookDetail):24))return false;
+        memcpy(&s.look,b,n);
+        s.look.name[63]=s.look.desc[1023]=0;
+        break;
+    }
+    case CHAT_COLOR:
+        if(n!=196)return false;
+        s.chat_color[s.chat_at%10]=number(b)|0xff000000u;
+        copy(s.chats[s.chat_at++%10],b+4,192);break;
     case MESSAGE:
+        s.chat_color[s.chat_at%10]=0;
         copy(s.chats[s.chat_at++%10],b,n);break;
     case INVENTORY:case PACK_QUOTE:case SHOP_QUOTE:case VAULT_QUOTE:
     case LOOT_SNAPSHOT:case SHOP:case LOOT:case VAULT:{
@@ -602,7 +672,7 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         if(quoted)memcpy(bits,flags,count);else memset(bits,0,count);
         (bag?s.pack_quote:s.stock_quote)=quoted?number(b):0;
         for(unsigned i=0;i<count;i++){items[i].desc[151]=0;items[i].name[55]=0;}
-        if(bag){++s.inventory_seq;s.pack_stamp=0;}
+        if(bag){++s.inventory_seq;s.pack_stamp=0;s.count_quote=s.contributor_quote=s.contributor_count=0;}
         else{++s.stock_seq;s.loot_stamp=id==LOOT_SNAPSHOT?number(b):0;}
         break;
     }
@@ -676,6 +746,15 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         guide.revision++;
         break;
     }
+    case CONVERSATION_PAGE:{
+        static_assert(PARITY_QUERY==60&&DIALOG_REPLY==61&&CONVERSATION_PAGE==219&&CHAT_COLOR==220);
+        if(n<8||!number(b))return false;
+        const unsigned seq=number(b),kind=number(b,4);
+        if(kind!=DIALOG&&kind!=LONG_DIALOG)return false;
+        const unsigned base=kind==LONG_DIALOG?8196:2052,stride=kind==LONG_DIALOG?208:128;
+        if(n<8+base||(n-8-base)%stride||(n-8-base)/stride>255)return false;
+        return dialogue.add(s,b+8,n-8,base,seq);
+    }
     case LONG_DIALOG:
     case DIALOG:{
         bool wide=id==LONG_DIALOG;
@@ -685,7 +764,7 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         return dialogue.add(s,b,n,base);
     }
     case REGIONAL_WEATHER:{
-        if(n!=64||number(b)>=6)return false;
+        if(n!=64||!area_id::playable(number(b)))return false;
         for(unsigned i=4;i<64;i+=4){
             float f;memcpy(&f,b+i,4);if(!std::isfinite(f)||fabsf(f)>5000)return false;
         }
@@ -704,10 +783,10 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         }
         break;
     case TELEPORT:
-        dialogue.clear();
+        dialogue.clear();s.signals={};
         s.services.open=s.store_kind=s.market.bank=0;
         s.ride={};
-        if(n!=24||number(b,4)>=6)return false;
+        if(n!=24||!area_id::playable(number(b,4)))return false;
         if(s.player.world!=number(b,4))s.entity_count=0;
         memset(s.action_tick,0,sizeof s.action_tick);
         select_state(&s,~0u,0);
@@ -791,7 +870,7 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         if(n!=16||!s.field_caps||number(b)!=BODY_VERSION||number(b,12)>1)return false;
         s.retail_caps=true;s.expansion=number(b,4);s.live_flags=number(b,8);s.unit_sales=number(b,12);break;
     case REPORT_PAGE:
-        if(n<16||!s.retail_caps||number(b)<1||(number(b)>7&&(!(s.extras&(1u<<23))||number(b)<10||number(b)>23))||
+        if(n<16||!s.retail_caps||number(b)<1||(number(b)>7&&(!(s.extras&(1u<<23))||number(b)<10||number(b)==24||number(b)>25))||
            !rows(s.report.rows,s.report.count,b+16,n-16))return false;
         memcpy(&s.report,b,16);
         for(unsigned j=0;j<s.report.count;++j)s.report.rows[j].label[91]=0;
@@ -824,6 +903,16 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         if(s.bid_total>1024||s.bid_rows!=(s.bid_total<128?s.bid_total:128))return false;
         for(unsigned i=0;i<s.bid_rows;++i)s.bidders[i].name[27]=0;
         break;
+    case ENCOUNTER_SHAPE:
+        static_assert(ENCOUNTER_SHAPE==224&&SCENE_LOOKS==225&&ENCOUNTER_NOTICE==226);
+        return encounter::update(s.signals,s.player.world,packet_time,b,n);
+    case SCENE_LOOKS:return encounter::receive(s.signals,s.player.world,b,n);
+    case ENCOUNTER_NOTICE:return encounter::notice(s.signals,s.player.world,packet_time,b,n);
+    case BAR_COUNTS:
+        static_assert(BAR_COUNTS==223);
+        if(n!=36||!number(b))return false;
+        if(number(b)==s.pack_quote){s.count_quote=number(b);memcpy(s.belt_count,b+4,sizeof s.belt_count);}
+        break;
     case WEAPON_SETS:
         static_assert(sizeof s.weapons==192);
         if(n!=196||!s.retail_caps)return false;
@@ -847,6 +936,13 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
     case FIELD_FLAGS:
         if(n!=8||number(b)!=FIELD_VERSION)return false;
         s.field_caps=true;s.player_flag=(int)number(b,4);break;
+    case MEMBER_CHANGE:{
+        static_assert(MEMBER_CHANGE==227&&MEMBER_QUERY==65);
+        if(n!=16||!s.field_caps||!(number(b,12)&0x80000000u))return false;
+        if(s.dead||s.selected!=number(b)||s.select_nonce!=number(b,4))break;
+        select_state(&s,number(b,8),number(b,12));s.member_changed=true;
+        break;
+    }
     case TARGET_DETAIL:
         if(n!=184||!s.field_caps)return false;
         if(s.selected==~0u||s.selected!=number(b)||s.select_nonce!=number(b,4))break;
@@ -995,6 +1091,38 @@ extern "C" void server_connect(const Favorite *host){
     status("Connecting to the game server...");
 }
 extern "C" void server_trust(){if(state.host.version==LINK_VERSION)state.trusted=1;}
+// Each console reports only the streams present on its disk. Inspect their
+// lengths once at sign-in. A missing add-on cannot exclude the disc worlds.
+static void offer_worlds(){
+    static_assert(WORLD_FILES==62);
+    static const char *const suffix[]={"idx","geo","tex","map","grid","evt","pfx","flr","geo","tex"};
+    client::File file{};
+    area_id::Files worlds[12];
+    if(!file.open("data\\worlds.bin"))return;
+    bool found=file.bytes==sizeof worlds&&file.read(0,worlds,sizeof worlds);
+    file.close();
+    if(!found)return;
+    unsigned words[36],n=0;
+    for(unsigned i=0;i<12;i++){
+        const auto &entry=worlds[i];
+        if(entry.id!=10+i||!entry.size||!entry.bytes[0])continue;
+        bool ok=true;
+        for(unsigned j=0;j<10;j++){
+            if(!entry.bytes[j])continue;
+            char path[40];
+            snprintf(path,sizeof path,"data\\%c%u.%s",j<7?'w':'g',entry.id,suffix[j]);
+            ok=file.open(path)&&file.bytes==entry.bytes[j];
+            if(!j&&ok){
+                unsigned title[2];
+                ok=file.read(0,title,sizeof title)&&!memcmp(title,"XW04",4)&&title[1]==entry.id;
+            }
+            file.close();
+            if(!ok)break;
+        }
+        if(ok){words[n++]=entry.id;words[n++]=entry.size;words[n++]=entry.crc;}
+    }
+    if(n)request(WORLD_FILES,words,4*n);
+}
 extern "C" int server_login(const char *user,const char *pass){
     if(!state.trusted||!state.connected||state.signed_in||state.host.version!=LINK_VERSION||
        !*user||!*pass||strlen(user)>31||strlen(pass)>31)return 0;
@@ -1002,13 +1130,14 @@ extern "C" int server_login(const char *user,const char *pass){
     memcpy(login.name,user,strlen(user));memcpy(login.password,pass,strlen(pass));
     state.signed_in=request(SIGN_IN,&login,sizeof login);
     secure_erase(&login,sizeof login);heartbeat=heard=GetTickCount();
+    if(state.signed_in)offer_worlds();
     status("Signing in...");
     return state.signed_in;
 }
 extern "C" int request(unsigned kind,const void *p,unsigned bytes){
     if(!state.connected||!state.trusted||!state.host.version||
         (kind==SIGN_IN)==bool(state.signed_in)||bytes>508||outgoing+bytes+4>sizeof tx)return 0;
-    if(kind==INTERACT||kind==ANSWER)state.shop_dismissed=false;
+    if(kind==INTERACT||kind==ANSWER||kind==DIALOG_REPLY)state.shop_dismissed=false;
     uint16_t h[2]={(uint16_t)(bytes+4),(uint16_t)kind};
     memcpy(tx+outgoing,h,4);if(bytes)memcpy(tx+outgoing+4,p,bytes);outgoing+=bytes+4;
     return 1;
@@ -1019,7 +1148,10 @@ extern "C" int command(unsigned kind,unsigned a,unsigned b){
         if(!dialogue.open||a!=state.dialog_id)return 0;
         // Only a response box asks the world for a choice. A private
         // notice (0x0046) is closed locally even when its ID is zero.
-        if(state.choice_count&&!request(kind,pair,sizeof pair))return 0;
+        if(dialogue.serial){
+            pair[0]=dialogue.serial;
+            if(!request(DIALOG_REPLY,pair,sizeof pair))return 0;
+        }else if(state.choice_count&&!request(kind,pair,sizeof pair))return 0;
         dialogue.advance(state);return 1;
     }
     return request(kind,pair,sizeof pair);

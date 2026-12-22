@@ -8,22 +8,25 @@ from build import BUILD, DIST, HERE, ROOT, SDK, NATIVE, digest, short_posix, run
 from boot.stage import stage
 
 
-def build(dual=False):
+def build(dual=False,*,compiler=None):
     BUILD.mkdir(exist_ok=True)
     dst = DIST/"EQOA"
     dst.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(prefix="obj-boot-",dir=HERE) as scratch:
         from pathlib import Path
         work = Path(scratch)
-        stage(work, NATIVE, short_posix)
+        stage(work, NATIVE, Path.as_posix if compiler else short_posix)
         dependencies=[NATIVE/path for path in (work/'source-dependencies.txt').read_text().splitlines()]
-        env = dict(os.environ, MSYSTEM='MINGW64',CHERE_INVOKING='1',
-                   EQOA_NXDK_DIR=short_posix(SDK),EQOA_LINK_DIR=short_posix(work),
-                   EQOA_AC97_ANALOG_ONLY="0" if dual else "1")
-        env["PATH"] = r"C:\msys64\mingw64\bin;"+env["PATH"]
-        log = BUILD/"boot.log"
-        log.write_text("")
-        run(["C:/msys64/usr/bin/bash.exe","--login",short_posix(work/"build.sh")],work,env,log)
+        if compiler:
+            compiler.boot(work, SDK, NATIVE, dual)
+        else:
+            env = dict(os.environ, MSYSTEM='MINGW64',CHERE_INVOKING='1',
+                       EQOA_NXDK_DIR=short_posix(SDK),EQOA_LINK_DIR=short_posix(work),
+                       EQOA_AC97_ANALOG_ONLY="0" if dual else "1")
+            env["PATH"] = r"C:\msys64\mingw64\bin;"+env["PATH"]
+            log = BUILD/"boot.log"
+            log.write_text("")
+            run(["C:/msys64/usr/bin/bash.exe","--login",short_posix(work/"build.sh")],work,env,log)
         shutil.copyfile(work/"bin/default.xbe",dst/"default.xbe")
         shutil.copyfile(work/"main.map",BUILD/"boot.map")
         shutil.copyfile(work/"translation_units.tsv",BUILD/"boot-sources.tsv")

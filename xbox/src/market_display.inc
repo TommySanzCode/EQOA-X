@@ -106,7 +106,9 @@ void draw(Canvas &c){
         snprintf(line,sizeof line,"Buyout    %u",f.buy);row(1,125,line);
         snprintf(line,sizeof line,"Time    %u hours   (12-72)",f.hours);row(2,152,line);
         if(f.per_item){snprintf(line,sizeof line,"Quantity    %u / %d",f.qty,f.item.count);row(3,179,line);}
-        snprintf(line,sizeof line,"Fee    %u     Bank    %u",fee(),s.deposit);center(f.per_item?204:182,line);
+        if(fee()==~0u)snprintf(line,sizeof line,"Listing fee exceeds the bank limit");
+        else snprintf(line,sizeof line,"Fee    %u     Bank    %u",fee(),s.deposit);
+        center(f.per_item?204:182,line);
         row(f.per_item?4:3,226,f.per_item?"Review sale":"Review whole lot");controls("Start  Review    B  Back");return;
     }
     if(l.page==Page::market_confirm){
@@ -123,7 +125,7 @@ void draw(Canvas &c){
         }
         bank(184);c.prompt(266+top,"A  Confirm     B  Cancel",black);return;
     }
-    snprintf(line,sizeof line,"%u x %s",a.quantity,a.name);center(67,line);
+    snprintf(line,sizeof line,a.flags&4?"Up to %u x %s":"%u x %s",a.quantity,a.name);center(67,line);
     snprintf(line,sizeof line,"%s    %s    %u min left",a.seller,unit()?"Per item":"Whole lot",minutes());center(89,line);
     snprintf(line,sizeof line,"Current %u     Minimum %u     Buyout %u",a.now,a.minimum,a.buyout);center(111,line);
     snprintf(line,sizeof line,"Bank %u     Your bid %u     Held %u",s.deposit,a.proxy,a.escrow);center(134,line);
@@ -136,6 +138,6 @@ void draw(Canvas &c){
     snprintf(line,sizeof line,"Quantity    %u",f.qty);row(1,191,line);
     if(total(f.price)>cap)center(221,"Maximum exceeds limit");
     else{snprintf(line,sizeof line,"Maximum total    %u tunar",unsigned(total(f.price)));center(221,line);}
-    controls(s.retail_caps?"A  Bid    Y  Buyout    Start  Bidders    B  Exit":"A  Bid     Y  Buyout     [Back]  Inspect     B  Exit");
+    controls(a.flags&4?"Y  Buyout    B  Exit":s.retail_caps?"A  Bid    Y  Buyout    Start  Bidders    B  Exit":"A  Bid     Y  Buyout     [Back]  Inspect     B  Exit");
 }
 }

@@ -8,7 +8,7 @@ import os
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 from package import HERE, DIST, defaults, host_binaries, player_files
-from community import LOCAL
+from community import SERVER_DIR, LOCAL
 
 def source(out):
     root='Frontiers-Server-Source/'
@@ -19,20 +19,35 @@ def source(out):
                  'server/Backup-World.cmd','server/Restore-World.cmd',
                  'server/Start-World.ps1','server/Start-Session.ps1','host/Cargo.toml','host/Cargo.lock',
                  'host/build.rs','host/net14/Cargo.toml','host/net14/lib.rs','host/net14/build.rs',
-                 'host/src/field_settings.rs','host/src/quick.rs','host/src/selection.rs','host/src/bin/session.rs','host/src/gateway.rs','host/src/social.rs','host/src/barter.rs',
+                 'host/src/hired.rs','host/src/inspection.rs','host/src/signals.rs',
+                 'host/src/parity.rs','extra_worlds.py','host/src/field_settings.rs','host/src/quick.rs','host/src/selection.rs','host/src/bin/session.rs','host/src/gateway.rs','host/src/social.rs','host/src/barter.rs',
                  'host/src/fishing.rs','host/src/reports.rs','host/src/community.rs','host/src/intro.rs','host/src/arena.rs','host/src/market.rs','host/src/commerce.rs','host/src/combat.rs','host/src/guild.rs','host/src/contacts.rs','host/src/progress.rs',
                  'host/src/workshop.rs','host/src/services.rs','host/src/navigation.rs','host/src/team.rs','host/src/climate.rs',
                  'references/eqoa-rust-client-vanilla.json']:
         put(HERE/name)
+    for name in ('branding/icon.py','branding/eqoax.ico'):
+        put(HERE/name)
     out.write(HERE/'server/BUILD.md',root+'README.md')
-    out.write(LOCAL/'eqoa-server/LICENSE',root+'LICENSE')
+    out.write(SERVER_DIR/'LICENSE',root+'LICENSE')
     out.writestr(root+'.gitignore','/dist/\n/host/target/\n/server/local/*.exe\n/server/local/*.db*\n/server/local/*.gz\n/server/local/*.json\n/server/local/*.go\n/save/\n')
     for name in ('bridge','shared','tests'):
-        for file in sorted((HERE/'server'/name).glob('*.go')):put(file)
+        for file in sorted((HERE/'server'/name).rglob('*.go')):put(file)
+    # Keep the manager, its build scripts, and the versioned quest engine
+    # together with the matching Go overlays and Xbox session code.
+    for folder in (HERE/'server/versions',HERE/'manager'):
+        for file in sorted(folder.iterdir()):
+            if file.is_file() and file.suffix.lower() in ('.md','.py','.go'):
+                put(file)
+    for name in ('validation/multiplayer.py','validation/host_run.py','validation/check_totem_cast.py',
+                 'validation/check_vendor_dice.py'):
+        put(HERE/name)
+    for file in sorted((HERE.parent/'licenses').glob('*/*')):
+        if file.is_file() and file.parent.name in ('eqoa-rust-client-vanilla','eqoa-server','go-eqoa-esf-tools'):
+            out.write(file,root+'licenses/'+file.parent.name+'/'+file.name)
     # Pinned Go source, including the server's go:embed resources.
     # Only published upstream directories and named manifests are selected.
     for project,subdirs in {
-        'eqoa-server':['internal','cmd/gameserver','cmd/modelbake','cmd/groundbake','sql'],
+        SERVER_DIR.name:['internal','cmd/gameserver','cmd/modelbake','cmd/groundbake','cmd/worldbuild','tools/worlds','sql'],
         'go-eqoa-esf-tools':['pkg']
     }.items():
         base=LOCAL/project

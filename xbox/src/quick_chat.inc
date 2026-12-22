@@ -32,7 +32,7 @@ void edited(){
     pop();
 }
 bool available(unsigned i){
-    return i<34&&!(i>=7&&i<=9)&&i!=20&&i!=32&&i!=33;
+    return i<sizeof shortcuts/sizeof *shortcuts;
 }
 int command_number(const char *line){
     if(*line!='|'||!line[1])return -1;
@@ -48,7 +48,7 @@ void say(const char *raw){
     const auto &who=s.player.who;
     snprintf(level,sizeof level,"%u",unsigned(who.level));
     const auto *e=find(g.target);
-    const char *args[]={who.name,level,who.profession<15?word(jobs[who.profession].name):"",
+    const char *args[]={who.name,level,creation_ui::player_class(who,notes::roster_id),
         g.target==who.id?who.name:e?e->name:""};
     unsigned n=0;
     for(auto p=raw;*p;p++){
@@ -61,7 +61,7 @@ void say(const char *raw){
         if(len>=sizeof buf-n){hint("Message too long.");return;}
         memcpy(buf+n,part,len);n+=len;
     }
-    if(n&&request(CHAT,buf,n))root(Page::play);
+    if(n&&(play_time::local(buf)||request(CHAT,buf,n)))root(Page::play);
 }
 void run(unsigned i){
     const auto &e=s.quick.rows[i];

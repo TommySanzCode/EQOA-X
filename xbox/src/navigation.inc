@@ -10,14 +10,17 @@ struct State{
     int scale,focus;
     unsigned shared,sent,at,revision;
     bool show_pins,loaded,armed,follow;
-    Point personal[6],group,proposal;
+    Point personal[22],group,proposal;
     Removal abandon;
     QuestPin card;
+    char seek[128];
 } nav;
 // map/mod.rs stores one personal marker per world. Scope the Xbox copy
 // like player_notes. Group messages never enter the save file.
 struct Waypoints{unsigned tag,scope,who,mask;float pos[6][2];};
 static_assert(sizeof(Waypoints)==64);
+struct ExtraPins{unsigned tag,scope,who,mask;float pos[12][2];};
+static_assert(sizeof(ExtraPins)==112);
 constexpr unsigned waypoint_tag=0x31505957;
 void pin_file(char (&leaf)[32]){
     snprintf(leaf,sizeof leaf,"W%08X%08X.DAT",notes::scope,notes::data.who);
@@ -26,6 +29,16 @@ void restore(){
     nav.loaded=true;
     if(!notes::scope||!notes::data.who)return;
     Waypoints data{};char leaf[32];pin_file(leaf);
+    // Keep the six retail positions byte-compatible with older installations.
+    ExtraPins extra{};leaf[0]='U';
+    if(save_get(leaf,&extra,sizeof extra)&&extra.tag==waypoint_tag&&
+            extra.scope==notes::scope&&extra.who==notes::data.who&&!(extra.mask&~4095u)){
+        for(unsigned i=0;i<12;i++)if(extra.mask&(1u<<i)){
+            float x=extra.pos[i][0],z=extra.pos[i][1];
+            if(x>=0&&x<100000&&z>=0&&z<100000)nav.personal[10+i]={true,10+i,x,z,0};
+        }
+    }
+    leaf[0]='W';
     if(!save_get(leaf,&data,sizeof data)||data.tag!=waypoint_tag||
        data.scope!=notes::scope||data.who!=notes::data.who||(data.mask&~63u))return;
     for(unsigned w=0;w<6;w++)if(data.mask&(1u<<w)){
@@ -39,9 +52,18 @@ void persist(){
         data.mask|=1u<<w;data.pos[w][0]=nav.personal[w].x;data.pos[w][1]=nav.personal[w].z;
     }
     char leaf[32];pin_file(leaf);
+    if(area_id::extra(s.player.world)){
+        ExtraPins extra{waypoint_tag,notes::scope,notes::data.who,0,{}};
+        for(unsigned i=0;i<12;i++)if(nav.personal[10+i].set){
+            extra.mask|=1u<<i;extra.pos[i][0]=nav.personal[10+i].x;extra.pos[i][1]=nav.personal[10+i].z;
+        }
+        leaf[0]='U';
+        if(!extra.scope||!extra.who||!save_set(leaf,&extra,sizeof extra))hint("Unable to save map changes.");
+        return;
+    }
     if(!data.scope||!data.who||!save_set(leaf,&data,sizeof data))hint("Unable to save map changes.");
 }
-Point &mine(){return nav.personal[s.player.world<6?s.player.world:0];}
+Point &mine(){return nav.personal[area_id::playable(s.player.world)?s.player.world:0];}
 void shared_point(const Point &p){nav.group=p;nav.armed=false;}
 constexpr unsigned mask[]={0,1,2,4,8,16,32,255};
 constexpr const char *labels[]={"All quests","Spells","Armor","New places","Epic & path","Hunt & gather","Weres & vampires","Hide quests"};
@@ -55,7 +77,9 @@ const char *member(unsigned id){
     return nullptr;
 }
 bool visible(const Point &p){return p.set&&p.world==s.player.world;}
-unsigned count(){return nav.show_pins&&s.guide.world==s.player.world?s.guide.markers:0;}
+unsigned count(){
+    return nav.show_pins&&s.guide.offered&&s.guide.filter!=255&&s.guide.world==s.player.world?s.guide.markers:0;
+}
 float unit(){return nav.scale/2000.f;}
 const QuestPin *nearby(){
     const QuestPin *found=nullptr;float best=13.f/unit();
@@ -67,8 +91,23 @@ const QuestPin *nearby(){
     }
     return found;
 }
-void center(float x,float z){nav.follow=false;nav.x=x;nav.z=z;survey::clamp(nav.x,nav.z);nav.focus=-1;}
+void center(float x,float z){nav.seek[0]=0;nav.follow=false;nav.x=x;nav.z=z;survey::clamp(nav.x,nav.z);nav.focus=-1;}
 void follow_player(){center(view.walker[0],view.walker[2]);nav.follow=true;}
+void locate_quest(const char *name){
+    // Multiple markers may describe the same objective. Do not change
+    // the map centre until the search has finished, as this clears seek.
+    float best=1e9f;
+    int found=-1;
+    for(unsigned i=0;i<count();i++){
+        const auto &m=s.guide.pins[i];
+        if(strcmp(m.name,name))continue;
+        float d=distance(m.x,m.z);
+        if(d<best){best=d;found=i;}
+    }
+    if(found<0){nav.seek[0]=0;hint("No marker in this world for that quest.");return;}
+    auto &m=s.guide.pins[found];
+    center(m.x,m.z);nav.focus=found;
+}
 void share(float x,float z){
     if(!s.members){hint("Join a group to share a waypoint.");return;}
     if(nav.sent&&g.tick-nav.sent<5000){hint("Wait a moment before sharing another waypoint.");return;}
@@ -78,7 +117,7 @@ void share(float x,float z){
 void transmit(){
     const Point &p=nav.proposal;
     if(!s.members||!visible(p)){pop();hint("The group or world has changed.");return;}
-    char line[128];int n=snprintf(line,sizeof line,"/g Waypoint in %s at x %d, z %d",word(worlds[p.world]),(int)p.x,(int)p.z);
+    char line[128];int n=snprintf(line,sizeof line,"/g Waypoint in %s at x %d, z %d",region_title(p.world),(int)p.x,(int)p.z);
     // Same optional "near" suffix and 40-character bound as group_waypoint.rs.
     const unsigned id=survey::label(p.x,p.z);
     if(id!=641&&n>3&&n<128){
@@ -122,17 +161,17 @@ void mark(bool for_group){
 }
 void filter(){
     if(!s.guide.offered){hint("This server has no quest markers.");return;}
-    if(!nav.show_pins){
-        nav.show_pins=true;
-        if(s.guide.filter!=255)return;
-    }else if(!s.guide.filters||s.guide.filter==32){
-        nav.show_pins=false;nav.focus=-1;return;
-    }
-    unsigned next=s.guide.filters?mask[(filter_index()+1)%8]:(s.guide.filter==255?0:255);
-    if(!command(GUIDE_ACTION,0,next))hint("Could not change quest filters.");
+    unsigned next=!nav.show_pins?0:s.guide.filters?mask[(filter_index()+1)%8]:255;
+    if(!command(GUIDE_ACTION,0,next)){hint("Could not change quest filters.");return;}
+    nav.show_pins=next!=255;
+    nav.focus=-1;nav.seek[0]=0;
 }
 void move(RwlPad pad){
-    if(nav.revision!=s.guide.revision){nav.focus=-1;nav.revision=s.guide.revision;}
+    if(nav.revision!=s.guide.revision){
+        nav.focus=-1;nav.revision=s.guide.revision;
+        if(!s.guide.offered)nav.seek[0]=0;
+        else if(nav.seek[0]&&count())locate_quest(nav.seek);
+    }
     unsigned dt=g.tick-nav.at;nav.at=g.tick;
     if(dt>65)dt=65;
     if(hit(PAD_RT)&&nav.scale<1024)nav.scale*=2;
@@ -162,14 +201,25 @@ void move(RwlPad pad){
     else if(hit(A))mark(false);
 }
 }
-void guide_reset(){route::nav={};route::nav.scale=256;route::nav.focus=-1;}
+void guide_reset(){
+    route::nav={};route::nav.scale=256;route::nav.focus=-1;route::nav.show_pins=true;
+}
 bool guide_page(){return l.page==Page::journal||(l.page>=Page::atlas&&l.page<=Page::share_pin);}
 void guide_update(){
     using namespace route;
+    if(s.live_flags&field_hud::map_locked){
+        if(l.page==Page::atlas||l.page==Page::marker||l.page==Page::share_pin){
+            survey::close();root(Page::play);g.pressed=0;
+        }
+        return;
+    }
+    if(l.page==Page::marker&&!count()){
+        pop();nav.focus=-1;nav.card={};g.pressed=0;
+    }
     if(!nav.loaded)restore();
     if(s.guide.shared!=nav.shared){
         nav.shared=s.guide.shared;
-        if(member(s.guide.sender))for(unsigned i=0;i<6;i++)if(strcmp(word(worlds[i]),s.guide.region)==0){
+        if(member(s.guide.sender))for(unsigned i=0;i<22;i++)if(area_id::playable(i)&&strcmp(region_title(i),s.guide.region)==0){
             shared_point({true,i,s.guide.gx,s.guide.gz,s.guide.sender});break;
         }
     }
@@ -186,20 +236,24 @@ void guide_update(){
 }
 void open_map(const char *quest=nullptr){
     using namespace route;
+    if(s.live_flags&field_hud::map_locked){hint("The map is unavailable for this character.");return;}
+    if(!area_id::playable(s.player.world)){hint("The map file for this world is unavailable.");return;}
     if(!survey::open(s.player.world)){hint("The map file for this world is unavailable.");return;}
     if(!nav.scale)nav.scale=256;
     nav.at=g.tick;nav.revision=s.guide.revision;
     follow_player();
     push(Page::atlas);
     if(quest){
-        nav.show_pins=true;
-        float nearest=1e9f;
-        for(unsigned i=0;i<count();i++){
-            auto &m=s.guide.pins[i];if(strcmp(m.name,quest))continue;
-            float d=distance(m.x,m.z);if(d>=nearest)continue;
-            nearest=d;center(m.x,m.z);nav.focus=i;
+        if(!s.guide.offered){hint("This server has no quest markers.");return;}
+        if(!nav.show_pins||s.guide.filter==255){
+            // A hidden map opted out of receiving locations. Resume the
+            // feed and centre only if the player hasn't moved off the point.
+            if(!command(GUIDE_ACTION,0,0)){hint("Could not request quest markers.");return;}
+            nav.show_pins=true;nav.follow=false;
+            snprintf(nav.seek,sizeof nav.seek,"%.127s",quest);
+            hint("Checking this world's quest markers.");return;
         }
-        if(nav.focus<0)hint("No marker in this world for that quest.");
+        locate_quest(quest);
     }
 }
 namespace quest_display { void draw(Canvas &c,bool confirm); }
@@ -325,7 +379,7 @@ void draw_map(Canvas &c){
     const unsigned name=survey::label(nav.x,nav.z);
     char buf[128];
     const char *zone=name==641?"":word(name);
-    snprintf(buf,sizeof buf,"%s%s%s",word(worlds[s.player.world]),zone[0]?"   /   ":"",zone);
+    snprintf(buf,sizeof buf,"%s%s%s",region_title(s.player.world),zone[0]?"   /   ":"",zone);
     c.title(89,32,462,buf);
     c.box(left-2,top-2,survey::width+4,survey::height+4,ink);
     if(!survey::render(c.pixels+top*c.pitch+left,c.pitch,nav.x,nav.z,nav.scale)){
@@ -359,10 +413,12 @@ void draw_map(Canvas &c){
             auto &p=s.party[k];if(p.id==m.id&&p.known&&p.zone==s.player.world){x=p.position[0];z=p.position[2];known=true;break;}
         }
         if(!known||!locate(x,z,a,b))continue;
-        diamond(c,a,b,green);if(nav.scale>=128&&m.id!=g.target)tags.add(a,b,m.name,green);
+        unsigned color=character_options::get(character_options::map_colors)?character_options::role(character_options::party,green):green;
+        diamond(c,a,b,color);if(nav.scale>=128&&m.id!=g.target)tags.add(a,b,m.name,color);
     }
     if(auto *e=find(g.target);e&&e->id!=s.player.who.id&&locate(e->pos[0],e->pos[2],a,b)){
-        diamond(c,a,b,red);tags.add(a,b,e->name,red);
+        unsigned color=character_options::get(character_options::map_colors)?character_options::role(character_options::enemy,red):red;
+        diamond(c,a,b,color);tags.add(a,b,e->name,color);
     }
     char shared[48];
     const char *sender=member(nav.group.sender);
@@ -436,7 +492,7 @@ void guide_draw(Canvas &c){
     case Page::objectives:objectives(c);break;
     case Page::share_pin:
         c.window(95,151,450,184);c.title(137,138,366,"Share waypoint with group?");
-        snprintf(buf,sizeof buf,"%s    X %d    Z %d",word(worlds[nav.proposal.world]),(int)nav.proposal.x,(int)nav.proposal.z);
+        snprintf(buf,sizeof buf,"%s    X %d    Z %d",region_title(nav.proposal.world),(int)nav.proposal.x,(int)nav.proposal.z);
         c.center(204,buf,sea);
         c.center(235,"This sends the location to group chat.",ivory);
         c.prompt(280,"A  Share     B  Cancel",gold);break;
@@ -474,19 +530,20 @@ void guide_hud(Canvas &c){
             top+=78;break;
         }
     }
-    if(!visible(mine())&&!visible(nav.group))return;
-    int y=43;
-    auto compass=[&](const Point &p,unsigned color){
+    // The original 44-pixel compass occupies (39,54) in the 448-line
+    // interface. Keep the two pin radii distinct when bearings overlap.
+    if((s.live_flags&field_hud::map_locked)||!view.supported)return;
+    auto compass=[&](const Point &p,unsigned color,float radius){
         if(!visible(p))return;
         float dx=p.x-view.walker[0],dz=p.z-view.walker[2];
-        float facing=atan2f(view.camera_direction[0],-view.camera_direction[2]);
-        float a=atan2f(dx,-dz)-facing;
-        float off=atan2f(sinf(a),cosf(a));
-        c.box(222,y,147,24,ink);
-        int x=295+(int)(off*21.f);c.box(228,y+19,135,1,sand);
-        c.box(294,y+16,3,6,ivory);c.box(x-2,y+17,5,5,color);
-        snprintf(buf,sizeof buf,"%s   %d",off<-.2f?"Left":off>.2f?"Right":"Ahead",(int)distance(p.x,p.z));
-        c.center(y,buf,color,295);y+=26;
+        int x,y;
+        if(!field_hud::waypoint(dx,dz,view.camera_direction,radius,x,y))return;
+        for(int j=-4;j<=4;j++){
+            int w=4-(j<0?-j:j);
+            c.box(x-w,y+16+j,2*w+1,1,ink);
+            if(w)c.box(x-w+1,y+16+j,2*w-1,1,color);
+        }
+        c.dot(x,y+16,ivory);
     };
-    compass(mine(),own);compass(nav.group,party);
+    compass(nav.group,party,15.f);compass(mine(),own,25.f);
 }

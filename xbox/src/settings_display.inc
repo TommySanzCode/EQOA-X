@@ -12,12 +12,12 @@ struct Panel {
     Paint p;
     int x,y;
     unsigned fade;
-    Panel(Canvas &c,int w,int lines,unsigned title=0):p{c}{
+    Panel(Canvas &c,int w,int lines,unsigned title=0,int center=246):p{c}{
         const int h=48+17*lines;
-        x=320-w/2;y=246-h/2;
+        x=320-w/2;y=center-h/2;
         static start_menu::Cursor pulse{};
         static unsigned last=~0u;
-        const unsigned current=l.which*8+l.cursor;
+        const unsigned current=l.which*16+l.cursor;
         if(last!=current){pulse.focus(g.tick);last=current;}
         else pulse.animate(g.tick);
         fade=field_display::opacity(pulse.alpha);
@@ -81,9 +81,31 @@ void settings_draw(Canvas &c){
     namespace o=option_ui;
     if(l.which==o::menu){
         static constexpr unsigned pages[]={773,778,800,482};
-        o::Panel p(c,300,7,788);
+        o::Panel p(c,300,9,788);
         for(unsigned i=0;i<4;i++)p.choice(320,i+1,word(pages[i]),i==l.cursor);
-        p.button('A',212,40,6);p.button('B',753,152,6);return;
+        p.button('A',212,40,6);p.button('B',753,152,6);
+        c.prompt(p.row(8)-11+field_display::top,"Y  Xbox options",menu_display::black);return;
+    }
+    if(l.which==o::display||l.which==o::color){
+        namespace co=character_options;
+        o::Panel p(c,456,o::rows()+4);
+        static const char *const fields[]={"First-person turn","Third-person turn","Shortcut counts","Color vision",
+            "Text outline","Health percent","Name tags","Overhead names","NPC name","Player name","Pet name","Group name",
+            "Hostile name","Chat palette","Map palette","Quest symbols"};
+        const char *modes[]={"Original","Protanopia","Deuteranopia","Tritanopia"};
+        const char *hp[]={"Off","Target","Group","All"};
+        const char *tags[]={"Everyone","Party","Target","Hidden"};
+        for(unsigned i=0;i<8;i++){
+            const unsigned k=i+(l.which==o::display?0:8),v=co::edit.v[k];
+            char rate[18];snprintf(rate,sizeof rate,"%u%%",v*25);
+            auto value=k<2?rate:k==co::palette?modes[v]:k==co::meters?hp[v]:k==co::names?tags[v]:
+                k>=co::npc&&k<=co::enemy?co::colors[v]:v?"On":"Off";
+            p.control(i+1,fields[k],value,0,l.cursor==i);
+            if(k>=co::npc&&k<=co::enemy&&v)c.box(p.x+421,p.row(i+1)-4+field_display::top,10,10,co::swatches[v]);
+        }
+        if(l.which==o::display)p.control(9,"Favor same floor",co::local_edit&co::same_floor?"On":"Off",0,l.cursor==8);
+        c.prompt(p.row(o::rows()+2)-10+field_display::top,l.which==o::display?"Y  Colors     Start  Save     B  Back":"Y  Display     Start  Save     B  Back",menu_display::black);
+        return;
     }
     if(l.which==o::confirm){
         o::Panel p(c,300,5,1633);

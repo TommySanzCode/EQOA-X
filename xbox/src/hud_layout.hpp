@@ -3,6 +3,39 @@
 #pragma once
 #include <math.h>
 namespace field_hud {
+// Optional FIELD_RULES bits. Older listeners never set these and retain
+// the original Start-on-press behaviour.
+constexpr unsigned map_shortcut=1u<<31,map_locked=1u<<30;
+struct StartKey {
+    enum Action { idle, waiting, menu, atlas };
+    bool pending=false;
+    unsigned since=0;
+    Action step(unsigned now,bool pressed,bool held,unsigned flags){
+        if(!(flags&map_shortcut)||(flags&map_locked)){
+            pending=false;
+            return pressed?menu:idle;
+        }
+        if(pressed){pending=true;since=now;}
+        if(!pending)return idle;
+        bool long_press=now-since>=500;
+        if(held&&!long_press)return waiting;
+        pending=false;
+        return long_press?atlas:menu;
+    }
+};
+
+// Same orientation as Rose and the party dots. The aim vector is from
+// the player (not the third-person camera) and has no party distance cap.
+inline bool waypoint(float dx,float dz,const float *forward,float radius,int &x,int &y){
+    float fx=forward[0],fz=forward[2];
+    float norm=(fx*fx+fz*fz)*(dx*dx+dz*dz);
+    if(!(norm>1e-8f))return false;
+    float k=radius/sqrtf(norm);
+    x=39+(int)roundf((fx*dz-fz*dx)*k);
+    y=54-(int)roundf((fx*dx+fz*dz)*k);
+    return true;
+}
+
 inline float fraction(int n,int maximum){
     if(n<=0||maximum<=0)return 0;
     return n>=maximum?1.0f:float(n)/float(maximum);

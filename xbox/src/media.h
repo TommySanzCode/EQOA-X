@@ -84,6 +84,7 @@ typedef struct {
     const uint32_t *pet_paint;
     unsigned pet_rule;
     const BodyStyle *style;
+    unsigned emissive;
 } Draw;
 // net::petdye area_of and npctint::multipliers. Preserve layer alpha.
 static inline void pet_tint_area(uint8_t *rgba,unsigned area,const uint32_t *paint){
@@ -253,6 +254,7 @@ const Special *media_music(const float *at);
 const Mesh *media_mesh(unsigned kind,uint32_t offset,uint32_t size);
 const Mesh *media_cached_world(unsigned offset,unsigned size);
 void media_prepare_world(unsigned offset,unsigned size);
+float media_warning_surface(float x,float y,float z);
 int media_name_hidden(const float *eye,const float *head,const float *foot,float near_depth);
 int media_occluded(const float *lo,const float *hi);
 const ActorInfo *media_actor(unsigned id);

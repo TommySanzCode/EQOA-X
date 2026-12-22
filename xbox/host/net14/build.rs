@@ -9,9 +9,37 @@ fn main(){
     for l in fs::read_to_string(src.join("lib.rs")).unwrap().lines(){
         let Some(name)=l.strip_prefix("pub mod ").and_then(|s|s.strip_suffix(';')) else{continue};
         let mut path=src.join(format!("{name}.rs"));
+        if name=="dump"{
+            // The disc reader skips an entire overlong string. Only the
+            // bridge stores extended descriptions. Snapshot sizes stay fixed.
+            let mut code=fs::read_to_string(&path).unwrap();
+            for (old,new) in [("let desc = wide(r, 512);","let desc = wide(r, 2048);"),
+                              ("desc: wide(r, 256),","desc: wide(r, 1024),")]{
+                assert_eq!(code.matches(old).count(),1,"review upstream text lengths");
+                code=code.replace(old,new);
+            }
+            path=dir.join("dump.rs");
+            fs::write(&path,code).unwrap();
+        }
         if name=="session"{
             let mut code=fs::read_to_string(&path).unwrap();
             for (old,new) in [
+                // An Xbox has already built its files. Bind the offer to
+                // this session, never to a process-wide cache of other users.
+                ("pub server_worlds: Option<Vec<crate::serverworlds::World>>,",
+                 "pub server_worlds: Option<Vec<crate::serverworlds::World>>,
+                  pub xbox_worlds: Vec<[u32;3]>, pub xbox_ready: Vec<u8>,"),
+                ("server_worlds: None,","server_worlds: None, xbox_worlds: vec![], xbox_ready: vec![],"),
+                ("!r.error && WORLD_BUILDER.get().is_some()",
+                 "!r.error && (WORLD_BUILDER.get().is_some() || !self.xbox_worlds.is_empty())"),
+                ("if let Some(build) = WORLD_BUILDER.get() {",
+                 "if !self.xbox_worlds.is_empty() {
+                    self.xbox_ready = crate::matching_worlds(&self.xbox_worlds, &w);
+                    let (tx,rx)=std::sync::mpsc::channel();
+                    let _=tx.send(self.xbox_ready.clone());
+                    self.worlds_building=Some(rx);
+                    self.worlds_pending=true;
+                  } else if let Some(build) = WORLD_BUILDER.get() {"),
                 ("self.send_op_int(OP_MEMORY_BOARD, 3);",
                  "self.send_op_int(OP_MEMORY_BOARD, 1);
                   ev.push(Event::Opcode{op:OP_MEMORY_BOARD,data:vec![1]});"),

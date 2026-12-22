@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import iso_sdk
 
@@ -88,7 +89,7 @@ def publish(root, destination):
     source = root / "xbox/dist/EQOA"
     expected = json.loads((source.parent / "transfer.json").read_text(encoding="utf8"))
     files = sorted(p for p in source.rglob("*") if p.is_file())
-    if len(files) != 196 or set(expected) != {p.relative_to(source).as_posix() for p in files}:
+    if len(files) != 317 or set(expected) != {p.relative_to(source).as_posix() for p in files}:
         raise ValueError("Unexpected Xbox file set")
     if destination.exists():
         raise FileExistsError(f"Choose a new output directory. {destination} already exists.")
@@ -106,7 +107,19 @@ def publish(root, destination):
                 raise ValueError(f"Transfer verification failed for {name}")
         sums = "".join(f"{h}  EQOA/{k}\n" for k, h in sorted(expected.items()))
         (package / "SHA256SUMS.txt").write_text(sums, encoding="ascii")
-        package.rename(destination)
+        # Windows may briefly hold a handle on a freshly scanned file in
+        # this directory. Retry only transient sharing/access errors. Never
+        # replace an existing output, even if it appeared during the wait.
+        for attempt in range(11):
+            if destination.exists():
+                raise FileExistsError(f"Choose a new output directory. {destination} already exists.")
+            try:
+                package.rename(destination)
+                break
+            except OSError as exc:
+                if getattr(exc, 'winerror', None) not in (5, 32, 33) or attempt == 10:
+                    raise
+                time.sleep(min(.1 * 2**attempt, 1.0))
 
 
 def main():
@@ -178,7 +191,7 @@ def main():
             subprocess.run([sys.executable, "-m", "pip", "install", "--only-binary=:all:",
                             "--target", packages, "Pillow>=11.3,<13"], cwd=root, env=env, check=True)
             env["PYTHONPATH"] = str(packages)
-        subprocess.run([sys.executable, "-B", "-u", "xbox/iso_pipeline.py", *opts],
+        subprocess.run([sys.executable, "-B", "-u", "xbox/iso_pipeline.py", "--iso", iso, *opts],
                        cwd=root, env=env, check=True)
         print("[8/8] Copying and verifying your Xbox folder", flush=True)
         publish(root, dest)

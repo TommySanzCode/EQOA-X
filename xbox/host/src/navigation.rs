@@ -5,6 +5,31 @@ use super::{Session,TcpStream,Instant,Duration,Writer,num,packet,text,words,io};
 #[path="../../references/eqoa-rust-client-vanilla/crates/eqoa/src/map/group_waypoint.rs"]
 mod waypoint;
 
+// Keep the wire layout unchanged. These are Xbox presentation flags on
+// FIELD_RULES only; never include them in the host's auction/banking state.
+const MAP_SHORTCUT:u32=1<<31;
+const MAP_LOCKED:u32=1<<30;
+// Go handlers/vanillaui.go: a classic UI suppresses the quest helper,
+// while an OG-character lock also prohibits the player's local map.
+const QOL_QUEST_HELPER:u32=1<<1;
+const QOL_LOCKED:u32=1<<12;
+#[derive(Clone,Copy)]
+pub(super) struct MapSettings{pub shortcut:bool,pub markers:bool}
+impl Default for MapSettings{
+    fn default()->Self{Self{shortcut:false,markers:true}}
+}
+impl MapSettings{
+    pub fn flags(self,qol_off:u32)->u32{
+        if qol_off&QOL_LOCKED!=0{MAP_LOCKED}else if self.shortcut{MAP_SHORTCUT}else{0}
+    }
+    pub fn field(self,world:u32,qol_off:u32)->u32{
+        (world&!(MAP_SHORTCUT|MAP_LOCKED))|self.flags(qol_off)
+    }
+    fn pins(self,offered:bool,qol_off:u32)->bool{
+        self.markers&&offered&&qol_off&(QOL_QUEST_HELPER|QOL_LOCKED)==0
+    }
+}
+
 pub(super) fn group(out:&mut TcpStream,line:&str,names:&[String],ids:&[u32])->io::Result<()>{
     if let Some(mark)=waypoint::parse(line)
         &&let Some((_,&id))=names.iter().zip(ids).take(8).find(|(name,_)|waypoint::same_name(name,&mark.from)){
@@ -44,11 +69,15 @@ impl Guide{
             _=>{}
         }
     }
-    pub fn write(&mut self,s:&mut Session,out:&mut TcpStream,world:u32,origin:[f32;3])->io::Result<()>{
+    pub fn write(&mut self,s:&mut Session,out:&mut TcpStream,world:u32,origin:[f32;3],map:MapSettings)->io::Result<()>{
         if self.next.is_some_and(|at|at>Instant::now()){return Ok(())}
         self.next=Some(Instant::now()+Duration::from_millis(500));
         s.agree_quest_progress(true);
-        s.agree_quest_marks(!self.hidden,self.filter);
+        let offered=map.pins(s.quest_marks_offer,s.qol_off);
+        let want=offered&&!self.hidden;
+        // An unoffered feed or revoked permission must clear both the
+        // upstream cache and any pins previously drawn on the console.
+        s.agree_quest_marks(want,self.filter);
         let mut progress=Vec::new();
         for q in s.quest_progress.iter().take(8){
             text(&mut progress,&q.name,128);
@@ -61,9 +90,9 @@ impl Guide{
         }
         if self.progress.as_ref()!=Some(&progress){packet(out,165,&progress)?;self.progress=Some(progress);}
         let mut pins=Vec::new();
-        words(&mut pins,&[world,s.quest_marks_offer as u32,s.quest_marks_filters as u32,
-            if self.hidden{255}else if s.quest_marks_filters{self.filter as u32}else{0}]);
-        if !self.hidden{
+        words(&mut pins,&[world,offered as u32,(offered&&s.quest_marks_filters)as u32,
+            if !want{255}else if s.quest_marks_filters{self.filter as u32}else{0}]);
+        if want{
             let mut marks=Vec::new();
             for m in s.quest_marks.iter().filter(|m|m.world as u32==world&&m.x.is_finite()&&m.z.is_finite()){
                 let d=(m.x-origin[0]).powi(2)+(m.z-origin[2]).powi(2);
@@ -84,5 +113,26 @@ impl Guide{
         }
         if self.pins.as_ref()!=Some(&pins){packet(out,166,&pins)?;self.pins=Some(pins);}
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn xbox_map_rules_do_not_change_other_world_features(){
+        let plain=MapSettings::default();
+        assert_eq!(plain.field(27,0),27);
+        assert!(!plain.pins(false,0));
+        assert!(plain.pins(true,0));
+        let mut on=MapSettings{shortcut:true,markers:true};
+        assert_eq!(on.field(27,0),27|MAP_SHORTCUT);
+        assert!(on.pins(true,1<<15)); // unrelated group-only follow restriction
+        assert!(!on.pins(true,QOL_QUEST_HELPER));
+        assert!(!on.pins(true,QOL_LOCKED));
+        assert_eq!(on.field(27,QOL_LOCKED),27|MAP_LOCKED);
+        on.markers=false;
+        assert!(!on.pins(true,0));
+        assert_eq!(on.field(27,0),27|MAP_SHORTCUT);
     }
 }

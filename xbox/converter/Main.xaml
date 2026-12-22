@@ -1,0 +1,175 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="EQOA-X Disc Converter" Background="White" Foreground="#1B2320"
+        FontFamily="Segoe UI" FontSize="13" TextOptions.TextFormattingMode="Display"
+        Width="700" MinWidth="570" Height="442" MinHeight="436"
+        WindowStartupLocation="CenterScreen" UseLayoutRounding="True" AllowDrop="True">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="#1B2320"/>
+      <Setter Property="Background" Value="#FCFDFC"/>
+      <Setter Property="BorderBrush" Value="#ACB6B1"/>
+      <Setter Property="Padding" Value="14,0"/>
+      <Setter Property="Height" Value="31"/>
+      <Setter Property="MinWidth" Value="92"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Name="Frame" CornerRadius="2" BorderThickness="1"
+                    BorderBrush="{TemplateBinding BorderBrush}" Background="{TemplateBinding Background}"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Frame" Property="BorderBrush" Value="#186047"/>
+                <Setter TargetName="Frame" Property="Background" Value="#E8F3ED"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Frame" Property="Background" Value="#D4E8DD"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Frame" Property="BorderBrush" Value="#186047"/>
+                <Setter TargetName="Frame" Property="BorderThickness" Value="2"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Frame" Property="BorderBrush" Value="#D2D8D5"/>
+                <Setter TargetName="Frame" Property="Background" Value="#EFF1F0"/>
+                <Setter Property="Foreground" Value="#7A827E"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="#186047"/>
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="MinWidth" Value="126"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Name="Frame" CornerRadius="2" BorderThickness="2" BorderBrush="Transparent"
+                    Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Frame" Property="Background" Value="#217453"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Frame" Property="Background" Value="#124C37"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Frame" Property="BorderBrush" Value="#0D3025"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Frame" Property="Background" Value="#DDE4E0"/>
+                <Setter Property="Foreground" Value="#64726B"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="TextBox">
+      <Setter Property="Height" Value="31"/>
+      <Setter Property="Padding" Value="6,0"/>
+      <Setter Property="Foreground" Value="#1B2320"/>
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#ACB6B1"/>
+      <Setter Property="IsReadOnly" Value="True"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="AllowDrop" Value="True"/>
+      <Setter Property="SelectionBrush" Value="#186047"/>
+    </Style>
+    <Style TargetType="Label">
+      <Setter Property="Foreground" Value="#1B2320"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="Note" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="#53615A"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Margin" Value="0,5,0,0"/>
+    </Style>
+  </Window.Resources>
+  <Grid Background="White">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="56"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="62"/>
+    </Grid.RowDefinitions>
+    <DockPanel Background="#192520" LastChildFill="False">
+      <TextBlock VerticalAlignment="Center" FontSize="22" FontWeight="Bold" Foreground="White" Margin="22,0,0,0">EQOA-<Run Foreground="#B3DE76">X</Run></TextBlock>
+      <Rectangle Width="1" Height="22" Fill="#52635A" Margin="16,0"/>
+      <TextBlock VerticalAlignment="Center" Foreground="White" FontSize="17" Text="Disc Converter"/>
+      <TextBlock DockPanel.Dock="Right" Margin="0,0,22,0" VerticalAlignment="Center" Foreground="#CBD5D0" Text="0.15.0"/>
+    </DockPanel>
+
+    <Grid Grid.Row="1" Margin="22,24,22,21">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="101"/>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="20"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <Label Content="_Disc image" Target="{Binding ElementName=ChooseDisc}"/>
+      <Grid Grid.Column="1">
+        <TextBox Name="Disc" AutomationProperties.Name="Source ISO" />
+        <TextBlock VerticalAlignment="Center" Margin="9,0" Foreground="#67736D" IsHitTestVisible="False"
+                   Text="Drop a Frontiers ISO here" TextTrimming="CharacterEllipsis">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock">
+              <Setter Property="Visibility" Value="Collapsed"/>
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding Text, ElementName=Disc}" Value="">
+                  <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+      </Grid>
+      <Button Name="ChooseDisc" Grid.Column="2" Margin="9,0,0,0" Content="_Browse…"/>
+      <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Note}"
+                 Text="Frontiers for PS2, North America (SLUS_207.44, version 1.02)"/>
+
+      <Label Grid.Row="3" Content="Output _folder" Target="{Binding ElementName=ChooseFolder}"/>
+      <TextBox Grid.Row="3" Grid.Column="1" Name="Destination" AutomationProperties.Name="Xbox build folder"/>
+      <Button Grid.Row="3" Grid.Column="2" Name="ChooseFolder" Margin="9,0,0,0" Content="C_hange…"/>
+      <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Note}"
+                 Text="Creates XboxBuild\EQOA. Allow 12 GiB of free space."/>
+    </Grid>
+
+    <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#D6DDD9" Margin="22,0" Padding="0,17,0,10">
+      <StackPanel>
+        <DockPanel>
+          <TextBlock Name="Step" DockPanel.Dock="Right" Foreground="#53615A" Margin="12,0,0,0"/>
+          <TextBlock Name="Status" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <ProgressBar Name="Bar" Height="9" Margin="0,10,0,4" Minimum="0" Maximum="100"
+                     BorderThickness="0" Foreground="#186047" Background="#E3E8E5"
+                     AutomationProperties.Name="Conversion progress"/>
+        <TextBlock Name="Detail" Style="{StaticResource Note}"/>
+      </StackPanel>
+    </Border>
+    <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="#D6DDD9" Background="#F3F5F4" Padding="22,0">
+      <DockPanel LastChildFill="False">
+        <Button Name="Notices" Content="_Notices…" ToolTip="Save a copy of the license notices"/>
+        <Button Name="Log" Margin="8,0,0,0" Content="View _log" IsEnabled="False"/>
+        <Button Name="Convert" DockPanel.Dock="Right" Style="{StaticResource Primary}"
+                IsDefault="True" Content="Convert" IsEnabled="False"/>
+      </DockPanel>
+    </Border>
+  </Grid>
+</Window>

@@ -2,6 +2,7 @@
 // No network, credentials, game launch or writes to game data.
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 #include "port.h"
 #include "session.h"
@@ -46,6 +47,13 @@ extern "C" int actor_slot(unsigned id,int slot,float *m){
     if(!animated||animated!=id)return 0;
     m[12]=0;m[13]=0;m[14]=5;return 2;
 }
+extern "C" int request(unsigned k,const void *p,unsigned bytes){
+    assert(k==MEMBER_QUERY&&bytes==48);
+    const unsigned *v=static_cast<const unsigned*>(p);sent=v[0];++sends;
+    assert(v[1]&&v[1]<0x80000000u&&!strcmp(reinterpret_cast<const char*>(v+2),"Cleric"));
+    return 1;
+}
+namespace character_options {constexpr unsigned same_floor=1;unsigned char local;}
 namespace target_test {
 constexpr unsigned none=~0u;
 Link s{};
@@ -82,6 +90,15 @@ void run(){
     animated=3;target_centre();assert(sent==3&&g.aim.alpha==1);
     s.entity_count=0;target_centre();assert(sent==none);
     const auto once=sends;target_centre();assert(sends==once);
+    s.live_flags=1u<<29;strcpy(s.group[1].name,"Cleric");target(3);
+    assert(sent==3&&s.selected==3&&s.select_nonce);s.live_flags=0;
+    assert(field_target::floor_penalty(-6)==1.5f&&field_target::floor_penalty(3)==0);
+    assert(field_target::floor_penalty(4.5f)==.75f);
+    add(50,0,6,17);add(51,0,0,21);
+    g.target=none;next_target(false);assert(sent==50);
+    character_options::local=1;g.target=none;next_target(false);assert(sent==51);
+    next_target(false);assert(sent==50);
+    character_options::local=0;s.entity_count=0;
     // The port's roster can exceed the PS2's 24 active entities. Fill it
     // in strictly decreasing score order to exercise every insertion.
     for(unsigned i=0;i<MAX_ENTITIES;++i)add(400+i,0,0,100.f-i);

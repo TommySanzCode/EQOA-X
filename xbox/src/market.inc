@@ -21,7 +21,7 @@ struct Form {
     struct Query {unsigned page,anchor,direction;} shown,next;
     unsigned selected_lot;
     unsigned price,buy,hours,qty,amount,kind,tag,balance,version,row;
-    bool frozen,per_item;
+    bool frozen,per_item,remote;
     Gear item;
     Lot lot;
     char term[64];
@@ -33,25 +33,33 @@ void reset(){
 }
 void open(){
     if(f.pending||f.frozen){hint("Check your bank before making another request.");return;}
-    f.window=s.store_seq;f.mode=f.level=f.limit=0;f.term[0]=0;push(Page::auction);
+    f.remote=false;f.window=s.store_seq;f.mode=f.level=f.limit=0;f.term[0]=0;push(Page::auction);
 }
-unsigned fee(){return f.price<100?1:f.price/100;}
+unsigned fee(){
+    const unsigned per=f.price<100?1:f.price/100;
+    const unsigned count=f.per_item?f.qty:1;
+    return count>~0u/per?~0u:count*per;
+}
 unsigned minutes(){
     unsigned elapsed=(g.tick-s.market.arrived)/60000;
     return elapsed<f.lot.minutes?f.lot.minutes-elapsed:0;
 }
 bool unit(){return (f.lot.flags&1)!=0;}
 unsigned long long total(unsigned price){return (unsigned long long)price*(unit()?f.qty:1);}
-bool live(){return s.market.ready&&(!s.retail_caps||(s.live_flags&1))&&s.store_kind==VAULT&&f.window==s.store_seq;}
+bool live(){
+    if(f.window!=s.store_seq)return false;
+    if(f.remote)return start_entries::available();
+    return s.market.ready&&(!s.retail_caps||(s.live_flags&1))&&s.store_kind==VAULT;
+}
 bool eligible(){
     return live()&&!s.market.invalid&&f.tag==s.market.stamp&&minutes()&&!(f.lot.flags&10)&&f.lot.buyout;
 }
 bool same_item(){
-    return live()&&f.per_item==bool(s.unit_sales)&&f.tag==s.market.bank&&f.version==s.stock_seq&&f.row<s.stock_count&&
+    return !f.remote&&live()&&f.per_item==bool(s.unit_sales)&&f.tag==s.market.bank&&f.version==s.stock_seq&&f.row<s.stock_count&&
            !memcmp(&s.stock[f.row],&f.item,sizeof(Gear));
 }
 bool submit(unsigned op,unsigned key,unsigned tag,unsigned price,unsigned buy,unsigned count){
-    if(f.pending||f.frozen||!live())return false;
+    if(f.pending||f.frozen||!live()||(op==2&&f.remote))return false;
     unsigned data[36]={++f.serial,op,key,tag,price,buy,count,s.deposit};
     const bool expanded=s.field_caps&&op==1&&(key==0||key==3);
     if(expanded){
@@ -82,6 +90,15 @@ void search(unsigned direction=0){
     }
     submit(1,f.mode,f.next.anchor,f.next.direction,f.limit,f.level);
 }
+void from_start(unsigned index){
+    if(!start_entries::in_auction()||index>2||!start_entries::available()){hint("Auctions are unavailable.");return;}
+    if(f.frozen||f.pending){hint("Wait for the auction house to reply.");return;}
+    f.remote=true;f.mode=index;f.window=s.store_seq;
+    f.term[0]=0;f.filters={};f.limit=f.level=0;
+    if(index==0){
+        f.level=60;f.limit=cap;push(Page::search_auction);
+    }else if(submit(1,index,0,0,0,0)){f.next={};f.selected_lot=0;hint("Searching auctions...");}
+}
 void receive(){
     auto &m=s.market;
     if(f.pending&&g.tick-f.when>15000){
@@ -97,7 +114,7 @@ void receive(){
                     l.which=1;l.first=0;
                 }
             }else if(m.result==6&&f.operation==1){
-                if(active()&&live()){
+                if((active()||(f.remote&&start_entries::in_auction()))&&live()){
                     f.shown=f.next;
                     if(l.page!=Page::market_list)push(Page::market_list);
                     if(!f.selected_lot)l.cursor=0;
@@ -148,6 +165,9 @@ bool adjust(unsigned &value,unsigned low,unsigned high){
 }
 void order(unsigned kind,unsigned price){
     if(!eligible()){hint("This lot is unavailable. Refresh the list.");return;}
+    if(kind==4&&!(f.lot.flags&4)&&f.qty!=f.lot.quantity){
+        hint("Choose the full stack to buy it now.");return;
+    }
     if(kind==3&&(!price||price>=f.lot.buyout||price<f.lot.minimum)){
         hint("Use Y for buyout.");return;
     }
@@ -215,7 +235,8 @@ void keys(){
     case Page::lot_info:
         if(hit(start)&&s.retail_caps){submit(5,f.lot.key,f.tag,0,0,0);return;}
         if(!eligible()||(g.held&back))return;
-        select(unit()&&!(f.lot.flags&4)?2:1);if(vertical())return;
+        if(f.lot.flags&4)l.cursor=1;
+        else{select(unit()&&f.lot.quantity>1?2:1);if(vertical())return;}
         if(l.cursor?adjust(f.qty,1,f.lot.quantity):adjust(f.price,f.lot.minimum,f.lot.buyout?f.lot.buyout-1:0))return;
         if(hit(A)!=hit(Y)){
             if(hit(Y))order(4,f.lot.buyout);else order(3,f.price);

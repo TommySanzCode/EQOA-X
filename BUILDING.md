@@ -38,11 +38,11 @@ The builder opens the image read-only and checks its size and SHA-256 before fet
 
 It reads the files from the ISO locally. The network downloads provide the pinned Xbox SDK, networking libraries, community Rust readers, Go server source and public world seed. Rust also fetches crates from the lockfile. If needed, pip installs Pillow into the temporary build folder. The converter does not send the ISO, game content, accounts or save files to these services.
 
-The 467 inputs listed in `xbox/conversion/inputs.txt` set up a fresh working directory. The scripts reconstruct startup graphics and audio, all six playable worlds, the portrait area, maps, foliage, models and UI. Numeric bindings in `xbox/conversion/` specify menu navigation, sprite rectangles, camera settings and word IDs. Text and pixels come from your disc. Starting equipment and skill hints use the verified community seed. This path needs no previous game build, private research tree, running server or PS2 emulator.
+The inputs listed in `xbox/conversion/inputs.txt` set up a fresh working directory. The scripts reconstruct startup graphics and audio, the six original worlds, twelve community worlds, the portrait area, maps, foliage, models and UI. Numeric bindings in `xbox/conversion/` specify menu navigation, sprite rectangles, camera settings and word IDs. Text and pixels come from your disc. Starting equipment and skill hints use the verified community seed. This path needs no previous game build, private research tree, running server or PS2 emulator.
 
 The default controller icons are drawn locally. You can supply a custom set using `--buttons`. See `xbox/tools/pack_pad_icons.py` for the 19 PNG names. The Xbox build omits the two PS2 memory-card browser icons. It keeps the Xbox save directory and settings logic.
 
-The result contains two Xbox executables, 86 files in `data`, one movie and 107 music streams. The transfer step checks all 196 files. A separate `SHA256SUMS.txt` records the actual output. Build timestamps and your choice of button art can change the executable hashes.
+The result contains two Xbox executables, 207 files in `data`, one movie and 107 music streams. The transfer step checks all 317 files. A separate `SHA256SUMS.txt` records the actual output. Build timestamps and your choice of button art can change the executable hashes.
 
 ## Command line
 
@@ -74,3 +74,7 @@ python -B xbox/from_iso.py "D:\Games\Frontiers.iso" --offline --cache-root D:\EQ
 - **Compiler failure** is easier to diagnose with `--work`. Check `xbox/build/sdk.log`, `boot.log` and `build.log` inside the retained work folder. Private paths and converted game files may be present. Share only the relevant error text.
 
 For PC hosting instructions see the source README, `xbox/server/BUILD.md` and `xbox/HOSTING.md`.
+
+## Windows applications
+
+See the [offline converter](xbox/converter/README.md) and [server manager](xbox/manager/README.md) for developer builds.

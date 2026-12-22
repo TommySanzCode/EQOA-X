@@ -1,9 +1,9 @@
 """Run the upstream and Xbox per-session checks against the normal build overlay."""
 import json,os,subprocess
-from build_world import LOCAL,tools,overlay
+from build_world import SERVER_DIR,LOCAL,tools,overlay
 
 def main():
-    server=LOCAL/'eqoa-server'
+    server=SERVER_DIR
     go,env=tools(False,True)
     changes=json.loads(overlay(server,os.name=='nt').read_text(encoding='utf-8'))
     if os.name=='nt':

@@ -73,7 +73,7 @@ class ServerTests(unittest.TestCase):
                         "-I"+str(prepare.LOCAL),"-xc","-"],input=test.encode("ascii"),check=True)
 
     def test_platform_overlay(self):
-        base = prepare.LOCAL/"eqoa-server"
+        base = prepare.SERVER_DIR
         if not base.exists():
             self.skipTest("No server checkout for this export-only test")
         original = base/"internal/gmweb/wiki_store.go"

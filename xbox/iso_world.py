@@ -65,7 +65,7 @@ def verify(root: Path) -> dict[str, str]:
     return reference
 
 
-def build(root: Path) -> dict[str, str]:
+def build(root: Path, *, masks: Path | None = None) -> dict[str, str]:
     """Run from a staged checkout. The Rust programs use paths relative to root."""
     root = root.resolve(strict=True)
     xbox = root / "xbox"
@@ -85,8 +85,9 @@ def build(root: Path) -> dict[str, str]:
 
     with tempfile.TemporaryDirectory(prefix="world-", dir=xbox) as work:
         scratch = Path(work)
-        masks = scratch / ("cloth_masks" + EXE)
-        run("rustc", "--edition=2024", "-O", "xbox/validation/masks14i.rs", "-o", masks)
+        if masks is None:
+            masks = scratch / ("cloth_masks" + EXE)
+            run("rustc", "--edition=2024", "-O", "xbox/validation/masks14i.rs", "-o", masks)
         for name in TOOLS:
             print(f"Converting game data ({name})", flush=True)
             # The foliage program also emits independent test matrices.

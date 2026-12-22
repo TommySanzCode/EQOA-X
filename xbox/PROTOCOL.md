@@ -1,5 +1,11 @@
 # Original Xbox to community host
 
+## 0.15.0 session extensions
+
+The Xbox may report its installed community world numbers and checksums with request 62 before character selection. The host sends the matching list to the world. Six base worlds remain available without a report. Use the matching manager and client to access the additional regions.
+
+In the world, request 60 carries the little-endian words `0x5842140d, 0`. An opted-in session can answer the current dialogue by its identifier with 61, inspect an item with 63, request equipment totals with 64, or target a party member with 65. The listener checks selection state before acting on a party request. The earlier counter protocol remains in use.
+
 ## Build 0.14.10 · Counter snapshots
 
 After world entry, request 59 carries two little-endian words `0x5842140c, 0`. The 14j listener ignores it. The 0.14.10 listener only changes commerce framing for connections that opt in. No change to the Go world, discovery, login, account files or save format is required.

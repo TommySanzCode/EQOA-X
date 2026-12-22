@@ -18,6 +18,8 @@ static struct {
     int enabled;
     float projection[16];
     TileOrder order;
+    TileRange pending_box;
+    unsigned pending_group;
     unsigned pieces,groups;
     uint16_t recent[GROUP_BUCKETS];
     WorldPiece piece[MAX_PIECES+1];
@@ -53,16 +55,25 @@ void video_world_done(void){
         scene_stats[12]++;
     }
     fixed_pending=~0u;
-    schedule.pieces=schedule.groups=0;
+    schedule.pieces=schedule.groups=schedule.pending_group=0;
     memset(schedule.recent,0,sizeof schedule.recent);
     memset(&schedule.order,0,sizeof schedule.order);
 }
 static void queue_world(const Surface *s,const uint16_t *ix,unsigned start,unsigned tint,TileRange box){
     if(schedule.pieces==MAX_PIECES)video_world_done();
+    // All surfaces of a rigid placement typically cover the same cells.
+    // Within that exact rectangle the last group is known for every cell.
+    // Commit it once on changing rectangles, or discard it on draining.
+    if(schedule.pending_group&&
+       (box.left!=schedule.pending_box.left||box.right!=schedule.pending_box.right||
+        box.top!=schedule.pending_box.top||box.bottom!=schedule.pending_box.bottom)){
+        occupy_tiles(&schedule.order,schedule.pending_box,schedule.pending_group);
+        schedule.pending_group=0;
+    }
     unsigned bucket=((s->offset>>4)*2654435761u)>>24;
     unsigned id=schedule.recent[bucket];
     if(!id||!same_world_material(schedule.group+id,s,tint)||
-       (id<schedule.groups&&latest_group(&schedule.order,box)>id)){
+       (id<schedule.groups&&(schedule.pending_group?schedule.pending_group:latest_group(&schedule.order,box))>id)){
         id=++schedule.groups;
         schedule.recent[bucket]=(uint16_t)id;
         WorldGroup *g=schedule.group+id;
@@ -78,5 +89,6 @@ static void queue_world(const Surface *s,const uint16_t *ix,unsigned start,unsig
     if(g->last)schedule.piece[g->last].next=(uint16_t)n;
     else g->first=(uint16_t)n;
     g->last=(uint16_t)n;
-    occupy_tiles(&schedule.order,box,id);
+    if(!schedule.pending_group)schedule.pending_box=box;
+    schedule.pending_group=id;
 }

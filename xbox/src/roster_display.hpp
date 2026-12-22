@@ -99,7 +99,7 @@ void details(Canvas &c){
     char level[40];
     snprintf(level,sizeof level,"%s %u",word(0x1f7),a.level);
     center(c,501,340,level,white);
-    if(a.profession<15)center(c,501,357,word(jobs[a.profession].name),white);
+    center(c,501,357,creation_ui::player_class(a,a.id),white);
 }
 // UI.CSF HSprite 0x4be48b25 (Loading_Gears), meshes 0x7a3194d9 and
 // 0xa65af376. Reconstruct the concentric surfaces and tapered teeth in

@@ -32,7 +32,7 @@ typedef struct {
     const uint32_t *pet_paint;
     unsigned pet_rule;
     const BodyStyle *style;
-    unsigned cape,cape_color;
+    unsigned cape,cape_color,emissive;
 } Creature;
 void actors_begin(uint32_t now,const float *eye,const float *combined);
 void actors_submit(const Creature *who);

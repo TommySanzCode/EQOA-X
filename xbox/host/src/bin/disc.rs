@@ -18,11 +18,22 @@ fn resource(lib:&mut Library,root:&Path,path:&str)->io::Result<usize>{
     Ok(lib.add(path,Container::open(data).map_err(|e|io::Error::other(format!("{path} {e:?}")))?))
 }
 
+#[path="../regions.rs"] mod regions;
 fn main()->io::Result<()> {
     let root=PathBuf::from(env::args().nth(1).unwrap_or("extracted".into()));
     let dest=PathBuf::from(env::args().nth(2).unwrap_or("xbox/dist/EQOA/data".into()));
     fs::create_dir_all(&dest)?;
     let audit=env::args().nth(3).as_deref()==Some("--scenery-audit");
+    if let Some(extra)=regions::extra()?{
+        for (id,path) in extra{
+            let mut lib=Library::new();
+            let world=load(&mut lib,&root,&path)?;
+            resource(&mut lib,&root,"DATA2/FX.CSF")?;
+            resource(&mut lib,&root,"DATA2/SKY.CSF")?;
+            worlds::pack(&lib,world,id,&dest)?;
+        }
+        return Ok(())
+    }
     if !audit{sky::pack(&root,&dest)?;}
     if env::args().nth(3).as_deref()==Some("--sky-only"){return Ok(())}
     for (id,path) in WORLDS.iter().enumerate(){

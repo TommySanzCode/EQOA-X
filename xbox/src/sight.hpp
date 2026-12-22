@@ -46,7 +46,7 @@ struct Segment {
         };
         return {unrotate(sub(origin,point(p.pos))),unrotate(delta),from,to};
     }
-    bool triangle(Point a,Point b,Point c)const{
+    bool triangle(Point a,Point b,Point c,float *nearest=nullptr)const{
         const Point u=sub(b,a),v=sub(c,a),n=cross(delta,v);
         const float det=dot(u,n);
         // The visible side faces the eye. A culled back face must not
@@ -59,19 +59,21 @@ struct Segment {
         const float y=dot(delta,q)*inv;
         if(y<-.00001f||x+y>1.00001f)return false;
         const float t=dot(v,q)*inv;
-        return t>from&&t<to;
+        if(!(t>from&&t<to))return false;
+        if(nearest&&t<*nearest)*nearest=t;
+        return true;
     }
-    bool solid(const Mesh *m)const{
+    bool solid(const Mesh *m,float *nearest=nullptr)const{
         if(!m||m->skinned||from>=to)return false;
         const auto *ix=mesh_indices(m);
         for(unsigned j=0;j<m->passes;j++){
             const Surface &s=surfaces(m)[j];
-            if(s.blend||s.alpha||s.layer||(s.lod!=0&&s.lod!=255))continue;
+            if(((s.blend||s.alpha)&&!(nearest&&s.blend==3))||s.layer||(s.lod!=0&&s.lod!=255))continue;
             if(s.first>m->indices||s.indices>m->indices-s.first)continue;
             for(unsigned k=s.first;k+2<s.first+s.indices;k+=3){
                 if(ix[k]>=m->vertices||ix[k+1]>=m->vertices||ix[k+2]>=m->vertices)continue;
                 auto v=[&](unsigned i){return point(packed_at(m,ix[k+i])->p);};
-                if(triangle(v(0),v(1),v(2)))return true;
+                if(triangle(v(0),v(1),v(2),nearest)&&!nearest)return true;
             }
         }
         return false;

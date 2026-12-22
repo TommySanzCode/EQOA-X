@@ -120,7 +120,7 @@ impl Game{
         match op{
             0x5e=>{
                 self.team.died();self.stop_looting(s);
-                self.fight.dead=true;self.select_actor(s,u32::MAX,0);self.dialog=None;self.next_box=None;
+                self.fight.dead=true;self.select_actor(s,u32::MAX,0);self.dialog=None;self.next_box.clear();self.parity.clear();
                 self.exchange.cancel(s,1);
                 if let Some(id)=self.social.invite.take(){
                     s.send_msg(0x624,id,3);super::social::invitation(out,None,"")?;

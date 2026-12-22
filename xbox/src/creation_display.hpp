@@ -126,7 +126,8 @@ void races_page(Canvas &c){
 int stat_value(unsigned i){
     const auto &d=g.draft;
     const auto *extra=offered_race(d.race);
-    return 60+(extra?extra->bonus[i]:races[d.race<10?d.race:0].bonus[i])+jobs[d.profession].bonus[i]+int(d.stats[i]);
+    int bonus=d.profession<15?jobs[d.profession].bonus[i]:s.totem.bonus[i];
+    return 60+(extra?extra->bonus[i]:races[d.race<10?d.race:0].bonus[i])+bonus+int(d.stats[i]);
 }
 void left_scroll(Canvas &c){
     paper_inset(c,12,48,262,348);
@@ -138,18 +139,19 @@ void classes(Canvas &c){
     piece(c,51,285,48,340,348);
     rails(c,274,37,362,377,3,2);
     unsigned job=g.draft.profession;
-    for(unsigned i=0;i<15;++i){
+    const bool offered=available(15);
+    for(unsigned i=0;i<(offered?16u:15u);++i){
         const bool active=order[i]==job;
-        const int y=87+19*i;
+        const int y=(offered?77:87)+19*i;
         if(active)piece(c,85,28,y-8,0,0,0,adjusting?255:pulse());
-        text(c,60,y-11,word(jobs[order[i]].name),!available(i)?0xff595959:active?selected:black,267,false);
+        text(c,60,y-11,job_name(order[i]),!available(i)?0xff595959:active?selected:black,267,false);
     }
     const unsigned t=g.tick%2000,weight=(t>1000?2000-t:t)*255/1000;
     const unsigned tint=white-((weight*245/255)<<16)-((weight*205/255)<<8)-weight*185/255;
     for(int i=-1;i<7;++i){
         const int y=89+24*i;
         const bool active=adjusting&&i==int(l.cursor);
-        const bool primary=i<0||(jobs[job].focus&(1u<<i));
+        const bool primary=i<0||((job<15?jobs[job].focus:s.totem.focus)&(1u<<i));
         const unsigned color=active?selected:primary?tint:white;
         stone(c,295,y,235,active);stone(c,530,y,85,active);
         text(c,306,y,word(i<0?255:248+i),color,527,active||!primary);
@@ -162,7 +164,7 @@ void classes(Canvas &c){
         }
     }
     paper_inset(c,295,262,320,135);
-    help_text(c,306,265,298,word(adjusting?202+l.cursor:380+job),7);
+    help_text(c,306,265,298,!adjusting&&job==15?s.totem.help:word(adjusting?202+l.cursor:380+job),7);
     footer(c,adjusting?216:212);
 }
 void split(Canvas &c,unsigned title){
@@ -196,21 +198,30 @@ void customize(Canvas &c){
     }
     const unsigned values[]={d.face,d.style,d.length,d.color};
     constexpr int ox[]={9,23,1,5},oy[]={15,25,2,6};
+    const LookRows view;
     for(unsigned j=0;j<4;++j){
-        const int y=92+j*84;
+        const int y=view.total?81+j*64:92+j*84;
         const bool active=j==l.cursor;
         piece(c,135,27,y);piece(c,135,147,y,0,0,1);
         const int art=y-(j==3?35:40);
         piece(c,131+j,122,art);
         if(active){
             piece(c,206+j,122+ox[j],art+oy[j],0,0,0,pulse());
-            piece(c,85,73,75+j*83);piece(c,85,198,75+j*83,0,0,1);
+            const int at=view.total?y-17:75+j*83;
+            piece(c,85,73,at);piece(c,85,198,at,0,0,1);
         }
         const char *label=word(604+j);
         text(c,147-measure(c,label)/2,y+9,label,black,273,false);
-        const int bar=122+85*j;
+        const int bar=view.total?y+29:122+85*j;
         piece(c,165,32,bar);piece(c,164,44,bar,196);piece(c,165,240,bar,0,0,1);
         piece(c,166,32+207*values[j]/(j==3?7:3),bar);
+    }
+    for(unsigned i=0;i<view.total&&i<2;i++){
+        const auto &p=*view.current(view.order[i]);
+        int y=319+37*i;
+        stone(c,30,y,234,l.cursor==4+i);
+        text(c,40,y,p.name,l.cursor==4+i?selected:white,238);
+        if(p.chip<=0xffffff)c.box(241,y+top+6,15,13,0xff000000|p.chip);
     }
     footer(c,216);
 }
@@ -218,7 +229,7 @@ void review(Canvas &c){
     split(c,261);
     const auto &d=g.draft;
     const auto *extra=offered_race(d.race);
-    const char *identity[]={d.name,extra?extra->name:word(races[d.race<10?d.race:0].name),word(jobs[d.profession].name)};
+    const char *identity[]={d.name,extra?extra->name:word(races[d.race<10?d.race:0].name),job_name(d.profession)};
     for(int j=0;j<3;++j)text(c,60,96+19*j,identity[j],black,266,false);
     for(unsigned j=0;j<7;++j){
         const int y=172+19*j;

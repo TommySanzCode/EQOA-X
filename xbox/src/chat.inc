@@ -17,7 +17,8 @@ void sync(){
     if(feed.seen>s.chat_at)clear();
     if(s.chat_at-feed.seen>10)feed.seen=s.chat_at-10;
     while(feed.seen<s.chat_at){
-        const char *message=s.chats[feed.seen++%10];
+        const unsigned slot=feed.seen++%10;
+        const char *message=s.chats[slot];
         const char *p=display(message);
         // Keep the community keyboard help in Back and support history.
         // The original gameplay view did not announce a PC shortcut.
@@ -32,7 +33,7 @@ void sync(){
                 used+=step;++q;
             }
             if(*q&&*q!='\n'&&*q!='\r'&&space&&space>p)q=space;
-            if(q!=p)feed.append(p,unsigned(q-p),g.tick);
+            if(q!=p)feed.append(p,unsigned(q-p),g.tick,character_options::chat(s.chat_color[slot]));
             p=q;if(*p=='\r')++p;if(*p=='\n')++p;
             while(*p==' ')++p;
         }
@@ -55,9 +56,10 @@ void field(Canvas &c,bool panel,bool browsing){
     for(unsigned i=0;i<n;i++){
         int baseline=y+3+17*int(i);
         if(baseline+20>448)break;
-        const char *line=feed.recent(n-1-i+(browsing?feed.skip:0)).text;
+        const auto &entry=feed.recent(n-1-i+(browsing?feed.skip:0));
+        const char *line=entry.text;
         field_display::text(c,218,baseline+2,line,0xff000000,1,216,635);
-        field_display::text(c,216,baseline,line,0xffffffff,1,216,633);
+        field_display::text(c,216,baseline,line,entry.color,1,216,633);
     }
     if(browsing){
         menu_display::Paint p{c};
@@ -68,7 +70,7 @@ void field(Canvas &c,bool panel,bool browsing){
 void draw(Canvas &c,bool history,bool panel=false){
     if(!history){field(c,panel,false);return;}
     // The Xbox composer and reports retain the complete original messages.
-    struct Row {const char *start;unsigned bytes;};
+    struct Row {const char *start;unsigned bytes,tint;};
     const unsigned limit=10;
     const int width=516;
     const unsigned messages=s.chat_at>10?10:s.chat_at;
@@ -77,7 +79,8 @@ void draw(Canvas &c,bool history,bool panel=false){
     auto collect=[&](unsigned end){
         unsigned lines=0;
         for(unsigned i=0;i<messages&&lines<end;i++){
-            const char *p=display(s.chats[(s.chat_at-messages+i)%10]);
+            const unsigned slot=(s.chat_at-messages+i)%10;
+            const char *p=display(s.chats[slot]);
             while(*p&&lines<end){
                 const char *q=p,*space=nullptr;
                 int used=0;
@@ -88,7 +91,7 @@ void draw(Canvas &c,bool history,bool panel=false){
                     used+=step;++q;
                 }
                 if(*q&&*q!='\n'&&space&&space>p)q=space;
-                last[lines++%limit]={p,unsigned(q-p)};
+                last[lines++%limit]={p,unsigned(q-p),character_options::chat(s.chat_color[slot])};
                 p=q;if(*p=='\n')++p;
                 while(*p==' ')++p;
             }
@@ -106,7 +109,7 @@ void draw(Canvas &c,bool history,bool panel=false){
         char line[192];
         const unsigned n=r.bytes<sizeof line?r.bytes:sizeof line-1;
         memcpy(line,r.start,n);line[n]=0;
-        c.text(62,120+i*20,line,ivory,578);
+        c.text(62,120+i*20,line,r.tint?r.tint:ivory,578);
     }
     if(lines>limit){
         if(scroll+limit<lines)c.text(568,113,"^",gold);

@@ -18,6 +18,7 @@ If someone has already reported the same problem, add your details to their repo
 Screenshots and short error messages are welcome. Please hide personal details, passwords, and server addresses, and keep disc images, game files, and saves private.
 
 Thanks for testing EQOA-X and helping us bring EQOA to the original Xbox!
+
 ## Build your Xbox copy
 
 You'll need the North American PS2 release of **Frontiers** (SLUS_207.44, version 1.02). The builder checks your disc image, extracts it locally and makes a folder you can copy straight to an original Xbox. You don't need a previous Xbox build or a running server.
@@ -29,7 +30,11 @@ You'll need the North American PS2 release of **Frontiers** (SLUS_207.44, versio
 
 This repository contains no disc image, converted media, Xbox executables, player accounts or saved worlds. Keep your generated game folder private.
 
-## Version 0.14.10
+## Version 0.15.0
+
+The Windows [converter](xbox/converter/README.md) builds from a personal Frontiers disc offline. The [server manager](xbox/manager/README.md) controls one world at a time and downloads a verified starting database on first launch. Hosts can import local terrain and combat data separately. See the [GM guide](xbox/manager/GM-TOOLS.md) and [quest revision notes](xbox/server/versions/README.md) before changing a world.
+
+The desktop programs use separate build instructions. The source build steps above are for developers who want to build the game directly.
 
 ## Where to start
 

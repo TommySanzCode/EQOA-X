@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"log"
@@ -22,8 +23,10 @@ func xboxHome() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := os.Chdir(filepath.Dir(exe)); err != nil {
-		log.Fatal(err)
+	if os.Getenv("EQOAX_MANAGED") != "1" {
+		if err := os.Chdir(filepath.Dir(exe)); err != nil {
+			log.Fatal(err)
+		}
 	}
 	if _, err := os.Stat("config.yaml"); err != nil {
 		log.Fatal("Missing config.yaml beside the server program: ", err)
@@ -33,8 +36,12 @@ func xboxHome() {
 func xboxPrepare(c *config.Config) *os.File {
 	// The console listener is the only public entry point. Do not let the
 	// upstream defaults accidentally expose the game or account services.
+	gamePort, authPort := 10070, 9735
+	if os.Getenv("EQOAX_MANAGED") == "1" && os.Getenv("EQOAX_ISOLATED") == "1" {
+		gamePort, authPort = 30070, 29735
+	}
 	if c.Server.BindAddress != "127.0.0.1" || c.Server.ServerIP != "127.0.0.1" ||
-		c.Server.GamePort != 10070 || c.Server.AuthPort != 9735 ||
+		int(c.Server.GamePort) != gamePort || int(c.Server.AuthPort) != authPort ||
 		c.Server.PatchPort != 0 || c.Server.AccountPort != 0 ||
 		c.Patch.WorldsUDPPort != 0 || c.GM.Port != 0 ||
 		filepath.ToSlash(c.Server.DBPath) != "save/world.db" {
@@ -103,11 +110,11 @@ func xboxStart(shutdown chan<- os.Signal) func() {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	path, err := filepath.Abs(name)
+	exe, err := os.Executable()
 	if err != nil {
 		log.Fatal(err)
 	}
-	cmd := exec.Command(path, "--managed")
+	cmd := exec.Command(filepath.Join(filepath.Dir(exe), name), "--managed")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	control, err := cmd.StdinPipe()
 	if err != nil {
@@ -146,4 +153,24 @@ func xboxStart(shutdown chan<- os.Signal) func() {
 			<-done
 		}
 	}
+}
+
+// A pipe from the local manager is a fallback when HTTP is unavailable.
+// Closing the pipe during manager exit also requests a full save.
+func xboxWatchOwner(shutdown chan<- os.Signal) {
+	if os.Getenv("EQOAX_MANAGED") != "1" {
+		return
+	}
+	go func() {
+		in := bufio.NewScanner(os.Stdin)
+		for in.Scan() {
+			if in.Text() == "stop" {
+				break
+			}
+		}
+		select {
+		case shutdown <- os.Interrupt:
+		default:
+		}
+	}()
 }

@@ -4,8 +4,10 @@
 use super::{Game,Session,TcpStream,io,num,string,text,packet,words,Reader,Writer};
 #[derive(Default)]
 pub struct Reports{
-    extra:Community,
+    extra:Community,pub(super) hire_ready:bool,hire:HirePanel,
     page:Option<Vec<u8>>,meter:Vec<(String,u32)>,faction:Option<(String,i32)>,
+    pub(super) exact_search:bool,search_seq:u32,
+    meter_fight:Option<u32>,meter_shown:Option<u32>,meter_dropped:Option<u32>,
     pub labels:Vec<u8>,pub marks:bool,
     options:Option<(u32,u32)>,revision:u32,kind:u32,waiting:Option<std::time::Instant>,
 }
@@ -95,6 +97,8 @@ impl Reports{
         self.faction=Some((if known{name}else{String::new()},value));
     }
     pub fn meter(&mut self,m:net::session::DpsMeter){
+        if self.meter_dropped==Some(m.fight){return;}
+        self.meter_fight=Some(m.fight);
         self.meter=vec![(format!("{}   {}s    Rank {} / {}   Total {}",if m.over{"Final"}else{"Live"},
             m.length_ms/1000,m.place,m.count,m.total),0)];
         for r in m.lines.iter().chain(m.merc_lines.iter()){
@@ -107,7 +111,7 @@ impl Reports{
     }
     pub fn event(&mut self,op:u16,data:&[u8]){
         if self.waiting.is_none(){return;}
-        if op==0x0840&&self.kind==1{
+        if op==0x0840&&self.kind==1&&!self.exact_search{
             let mut r=Reader::new(data);
             if r.u8()!=64{return}
             let mut matches=Vec::new();let n=r.signed();
@@ -146,8 +150,11 @@ impl Game{
             self.reports.set_directory((self.reports.extra.revision_i||self.market.features&16==0&&self.arena.part.features&16==0)&&std::env::var("FRONTIERS_PLAYER_SEARCH").as_deref()==Ok("s2"));return;
         }
         if matches!(op,34|35)&&self.reports.extended(){self.intro.input(s,v,op==35,self.world);return;}
+        if self.reports.kind==4&&op!=4&&(op<=7||op>=16){
+            s.agree_dps_meter(false);
+        }
         if op==0{
-            self.reports.waiting=None;self.reports.page=None;self.reports.kind=0;
+            self.reports.waiting=None;self.reports.page=None;self.reports.kind=0;self.reports.hire=HirePanel::default();
             s.agree_stat_figures(false);return;
         }
         if self.fight.dead||self.exchange.active(){return;}
@@ -158,10 +165,25 @@ impl Game{
         let r=&mut self.reports;
         let mut list=Vec::new();
         let mut pending=false;
+        // A delayed confirmation must never reset a newer encounter.
+        let reset=op==4&&v==1&&q==0x5842140d&&self.parity.enabled&&r.kind==4
+            &&p==r.revision&&r.meter_fight==r.meter_shown;
         if op<=7{r.waiting=None;r.kind=op;}
         match op{
             1 if v<=1&&(p&255)>=1&&(p&255)<=((p>>8)&255)&&((p>>8)&255)<=60=>{
                 let mask=|i:u32|if i==0{-1i64}else{1i64<<(i-1)};
+                if r.exact_search&&self.parity.enabled{
+                    let (job,race)=(q&255,q>>8);
+                    if job>16||race>64||job==16&&!s.creation.as_ref().is_some_and(|c|c.class(15).is_some())
+                        ||race>10&&!s.creation.as_ref().is_some_and(|c|c.races.iter().any(|x|x.id==race as i32-1)){
+                        r.status(1,"This world does not offer that class or race.");return;
+                    }
+                    r.extra.directory_pick=None;r.extra.directory_details.clear();r.extra.players=None;r.extra.pending_list=false;
+                    r.search_seq=r.search_seq.wrapping_add(1).max(1);
+                    let mut w=Writer::op(0x1512);
+                    w.u32(r.search_seq).u8(v as u8).u8(job as u8).u8(race as u8).u8(p as u8).u8((p>>8)as u8);
+                    r.wait_for(1);s.send(&w.data);return;
+                }
                 if q&255>15||q>>8>10{return}
                 if r.extra.directory{
                     r.extra.directory_pick=None;r.extra.directory_details.clear();r.extra.players=None;r.extra.pending_list=false;
@@ -174,8 +196,15 @@ impl Game{
             2=>pending=s.ask_combat_record(),
             3 if v<=65535=>pending=s.ask_bestiary(v as u16),
             4 if s.dps_meter_offer=>{
-                s.agree_dps_meter(true);list=r.meter.clone();
+                s.agree_dps_meter(true);
+                if reset&&s.reset_dps_meter(){
+                    r.meter_dropped=r.meter_fight.take().or(r.meter_dropped);
+                    r.meter.clear();
+                }
+                list=r.meter.clone();
                 if list.is_empty(){list.push(("Tracking combat. Refresh after fighting.".into(),0));}
+                r.meter_shown=r.meter_fight;
+                if self.parity.enabled{list[0].1=0x5842140d;}
             }
             5 if s.buffs_offer=>{
                 s.agree_buffs(true);
@@ -232,6 +261,7 @@ impl Game{
     }
 }
 include!("community.rs");
+include!("hired.rs");
 #[test]
 fn records_have_checked_lengths(){
     let b=b"\x01\x01a\x01\x01\x04Wins\x012";

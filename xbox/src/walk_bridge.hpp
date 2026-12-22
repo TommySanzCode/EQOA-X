@@ -41,6 +41,7 @@ void walker_speed(float run_speed);
 void walker_ride(const float *seat);
 int walker_fish_water(float *point);
 void walker_style(int mode,float eye_height);
+void walker_turn_rate(int mode,unsigned percent);
 void walker_aim_axes(const RwlPad *pad,float *turn,float *pitch);
 void walker_end_aim(float heading);
 void walker_jump(unsigned race);

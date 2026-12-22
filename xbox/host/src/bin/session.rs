@@ -8,9 +8,12 @@ use std::{io::{self,Read},time::{Duration,Instant}};
 #[path="../../../references/eqoa-rust-client-vanilla/crates/eqoa/src/duel.rs"]mod duel;
 #[path="../fishing.rs"]mod fishing;
 #[path="../intro.rs"]mod intro;
+#[path="../signals.rs"]mod signals;
 #[path="../reports.rs"]mod reports;
 #[path="../arena.rs"]mod arena;
 #[path="../quick.rs"]mod quick;
+#[path="../parity.rs"]mod parity;
+#[path="../inspection.rs"]mod inspection;
 #[path="../field_settings.rs"]mod field_settings;
 use gateway::Peer as TcpStream;
 use net::{entity::{Entities,slot_of_channel},session::{Session,Event,Character,Shard,NewChar},
@@ -127,7 +130,11 @@ fn dialog_ascii(input:&[u16])->String{
 // Choose the narrow or wide frame after transliteration, including expanded
 // ligatures. Only the final page carries the question and its original indices.
 fn dialog_frames(id:u32,description:&[u16],options:&[Vec<u16>],extended:bool,large:bool,paged:bool,
-                 mut emit:impl FnMut(u16,&[u8])->io::Result<()>)->io::Result<()>{
+                 emit:impl FnMut(u16,&[u8])->io::Result<()>)->io::Result<()>{
+    dialog_frames_limit(id,description,options,extended,large,paged,10,emit)
+}
+fn dialog_frames_limit(id:u32,description:&[u16],options:&[Vec<u16>],extended:bool,large:bool,paged:bool,
+    limit:usize,mut emit:impl FnMut(u16,&[u8])->io::Result<()>)->io::Result<()>{
     let mut body=dialog_ascii(description);
     let mut choices:Vec<_>=options.iter().take(if extended||large{255}else{12}).map(|o|dialog_ascii(o)).collect();
     if large&&paged{
@@ -144,7 +151,7 @@ fn dialog_frames(id:u32,description:&[u16],options:&[Vec<u16>],extended:bool,lar
     let mut out=Vec::new();
     if paged&&large{
         // Bound a single pathological offer to the console's pending queue.
-        for _ in 0..10{
+        for _ in 0..limit{
             if rest.len()<8192{break;}
             let n=rest[..8191].rfind([' ','\n']).filter(|&i|i>=7168).map_or(8191,|i|i+1);
             out.clear();words(&mut out,&[0]);text(&mut out,&rest[..n],8192);
@@ -237,6 +244,8 @@ fn actors(s:&mut TcpStream,game:&mut Game,network:&Session)->io::Result<()>{
     if nearby.len()>48 { nearby.sort_by(|a,b|rank(a).cmp(&rank(b))
         .then_with(||distance(a.actor_pos).total_cmp(&distance(b.actor_pos))).then_with(||a.id.cmp(&b.id))); }
     let mut labels=Vec::new();
+    let present=game.parity.enabled&&game.signals.any();
+    let mut holders=Vec::new();
     for a in nearby.into_iter().take(48){
         let c=a.creature.as_ref();
         if game.fight.sprite_ready.is_some()&&let Some(body)=c{
@@ -247,12 +256,16 @@ fn actors(s:&mut TcpStream,game:&mut Game,network:&Session)->io::Result<()>{
             }
         }
         let id=if a.drawn_model!=0{a.drawn_model}else{a.model};
+        if present&&let Some(body)=c.filter(|c|c.p256<2){
+            holders.push(signals::Holder{id:a.id,model:id,name:net::npctint::key(&body.name),
+                pos:a.actor_pos,yaw:a.actor_hpr[0],scale:if a.scale>0.{a.scale}else{1.}});
+        }
         let flags=c.map_or(0,|c|c.npc_flags as u32)|((a.p18 as u32)<<16);
         words(&mut out,&[a.id,id,flags,c.map_or(0,|c|c.state as u32),c.map_or(0,|c|c.level as u32),a.p19 as u32]);
         words(&mut out,&a.actor_pos.map(f32::to_bits));
         words(&mut out,&[a.actor_hpr[0].to_bits(),a.scale.to_bits()]);
         words(&mut out,&c.map_or([0;3],|c|std::array::from_fn(|i|if c.items_over[i]!=0{c.items_over[i]}else{c.items[i]})));
-        text(&mut out,c.map_or("",|c|&c.name),40);
+        text(&mut out,c.map_or("",|c|game.captions.title(a.id,&c.name)),40);
         if let Some(c)=c{
             let colors=c.colors.as_ref();
             if let Some(t)=colors.filter(|t|t.variants!=[0;6]||t.trim.iter().any(|v|v[3]!=0)||
@@ -288,6 +301,7 @@ fn actors(s:&mut TcpStream,game:&mut Game,network:&Session)->io::Result<()>{
     if game.fight.sprite_ready.is_some()&&game.reports.labels!=labels{
         packet(s,201,&labels)?;game.reports.labels=labels;
     }
+    if present&&let Some(world)=game.world{game.signals.emit(s,world,&holders,game.origin)?;}
     game.frames.send(s,out)
 }
 fn movement(s:&mut Session,b:&[u8]){
@@ -349,10 +363,10 @@ fn part_record(out:&mut Vec<u8>,k:net::raceopts::Kind,v:u32,slot:u8,race:u8,p:&n
     for i in 0..4{out.extend(*p.rects.get(i).unwrap_or(&[0;4]));}
     true
 }
-fn body_regions(opts:&net::raceopts::Options,stamp:u32)->Vec<u8>{
+fn body_regions(opts:&net::raceopts::Options,stamp:u32,extended:bool)->Vec<u8>{
     let mut out=stamp.to_le_bytes().to_vec();
     for (race,rows) in &opts.races{
-        if !(10..64).contains(race){continue;}
+        if !(0..64).contains(race)||(*race<10&&!extended){continue;}
         for (i,row) in rows.iter().take(8).enumerate(){
             for (body,p) in &row.parts{
                 if out.len()>=4+512*32{return out;}
@@ -377,17 +391,105 @@ fn named_outfits(raw:&[u8])->Option<Vec<u8>>{
     }
     Some(out)
 }
-fn community_form(c:&net::creation::Creation,options:Option<&net::raceopts::Options>,b:&[u8],stamp:u32)->Option<NewChar>{
+// An original race has its four retail sliders plus optional skin and tattoo
+// rows. Keep those records separate so the existing 768-step catalog and
+// all clients which only implement it stay intact.
+fn original_steps(opts:&net::raceopts::Options,stamp:u32)->Vec<u8>{
+    let mut data=stamp.to_le_bytes().to_vec();
+    for race in 0..10{
+        for sex in 0..2{
+            for (row,r) in opts.rows(race).iter().take(8).enumerate(){
+                if !matches!(r.key.as_str(),"skin"|"tattoo")||r.kind!=net::raceopts::Kind::Colour{continue;}
+                let steps=r.steps(sex);
+                if steps.len()>256||data.len()+steps.len()*72>4+512*72{continue;}
+                for (i,step) in steps.iter().enumerate(){
+                    let chip=if step.value>>24==3{reports::race_chip(0x01000000|(step.value&0xffffff))}else{None};
+                    words(&mut data,&[race as u32,sex as u32,row as u32,i as u32,2,step.value,0,chip.unwrap_or(u32::MAX)]);
+                    text(&mut data,&format!("{}   {}",r.label,step.name),40);
+                }
+            }
+        }
+    }
+    data
+}
+fn class_catalog(c:&net::creation::Creation,stamp:u32)->Vec<u8>{
+    let mut data=stamp.to_le_bytes().to_vec();
+    if let Some(t)=c.class(15).filter(|t|(0..15).contains(&t.wire)&&(0..15).contains(&t.like)&&!t.name.is_empty()){
+        words(&mut data,&[15,t.wire as u32,t.like as u32,(t.stat_mask&127)as u32,
+            t.races as u32,(t.races>>32)as u32]);
+        for v in t.bonus{words(&mut data,&[v as u32]);}
+        text(&mut data,&t.name,32);text(&mut data,&t.desc,232);
+    }
+    data
+}
+// The standard character list carries the compatibility class (Shaman)
+// and race, not necessarily the ones saved in the database. Match by
+// server ID/name instead of the local row, which can be rearranged.
+fn selection_details(s:&Session,chars:&[Character],stamp:u32,looks:&[u8])->Vec<u8>{
+    let mut out=stamp.to_le_bytes().to_vec();
+    for c in chars.iter().take(32){
+        let info=s.select_info.get(&c.server_id);
+        let race=info.map_or(c.race as i32,|v|v.race as i32);
+        let sex=info.and_then(|v|v.sex).unwrap_or(2);
+        let class=s.class_labels.as_ref().and_then(|m|m.get(&c.name))
+            .filter(|l|l.id==15).map_or(c.class as u32,|l|l.id as u32);
+        words(&mut out,&[c.server_id as u32,race as u32,sex as u32,class]);
+        let mut steps=[u32::MAX;8];
+        if let (Some(info),Some(opts))=(info,&s.race_options)
+            &&(0..10).contains(&race)&&sex<2{
+            // selectinfo.go sends stored values for extra races only.
+            // Original skins and woad are in the named appearance list.
+            let look=looks.chunks_exact(264).find(|p|string(&p[..32])==c.name);
+            for (i,row) in opts.rows(race).iter().take(8).enumerate(){
+                if !info.rows.contains(&row.key)||!matches!(row.key.as_str(),"skin"|"tattoo"){continue;}
+                let op=if row.key=="skin"{3}else{4};
+                let value=info.values.iter().find(|(k,_)|k==&row.key).map(|(_,v)|*v)
+                    .or_else(||look.and_then(|p|p[40..].chunks_exact(28)
+                        .find(|part|part[8]==2&&num(part,4)>>24==op).map(|part|num(part,4)))).unwrap_or(0);
+                if let Some(index)=row.steps(sex as i32).iter().position(|v|v.value==value){
+                    steps[i]=index as u32;
+                }
+            }
+        }
+        words(&mut out,&steps);
+    }
+    out
+}
+fn original_choices(opts:&net::raceopts::Options,id:i32,sex:i32,b:&[u8])->Option<Vec<(String,u8)>>{
+    if !(0..10).contains(&id)||!(0..2).contains(&sex)||b.len()!=32{return None;}
+    let mut choices=Vec::new();
+    for i in 0..8{
+        let step=num(b,i*4);
+        if step==u32::MAX{continue;}
+        let row=opts.rows(id).get(i)?;
+        let index=u8::try_from(step).ok()?;
+        if !matches!(row.key.as_str(),"skin"|"tattoo")||row.steps(sex).get(index as usize).is_none(){return None;}
+        choices.push((row.key.clone(),index));
+    }
+    Some(choices)
+}
+fn community_form(c:&net::creation::Creation,options:Option<&net::raceopts::Options>,b:&[u8],stamp:u32,extended:bool)->Option<NewChar>{
     if b.len()!=120||num(b,84)!=stamp||stamp==0{return None;}
     let (id,sex,city,class)=(num(b,0)as i32,num(b,4)as i32,num(b,8)as i32,num(b,12)as i32);
-    let race=c.race(id)?;
-    if !(10..64).contains(&id)||!(0..=1).contains(&sex)||city!=race.city||
-        !(0..15).contains(&class)||(!c.all_classes&&!race.has_class(class)){return None;}
+    if !(0..=1).contains(&sex)||!(0..64).contains(&id){return None;}
     let name=string(&b[60..84]);
     let stats:[i32;7]=std::array::from_fn(|j|num(b,32+j*4)as i32);
     if !(4..=12).contains(&name.len())||!name.bytes().all(|v|v.is_ascii_alphabetic())||
         stats.iter().any(|&v|!(0..=20).contains(&v))||stats.iter().sum::<i32>()>20{return None;}
     let mut form=NewChar{name,race:id,sex,city,class,stats,..Default::default()};
+    if id<10{
+        if !extended||!(0..15).contains(&class)||!matches!((id,city),(0,1|2)|(1..=9,0))||
+            num(b,16)>3||num(b,20)>3||num(b,24)>3||num(b,28)>7{return None;}
+        form.face=num(b,16)as i32;form.hair_style=num(b,20)as i32;
+        form.hair_length=num(b,24)as i32;form.hair_color=num(b,28)as i32;
+        form.options=original_choices(options?,id,sex,&b[88..])?;
+        return Some(form);
+    }
+    let race=c.race(id)?;
+    if city!=race.city{return None;}
+    if class==15{
+        if !extended||!c.class(15)?.has_race(id){return None;}
+    }else if !(0..15).contains(&class)||(!c.all_classes&&!race.has_class(class)){return None;}
     let rows=options.map_or(&[][..],|o|o.rows(id));
     let mut model=race.body_for(sex);
     for i in 0..8{
@@ -410,6 +512,7 @@ struct Game {
     field_settings:field_settings::FieldSettings,
     life_v2:bool,loot_epoch:u32,
     counter:commerce::Counter,
+    training_items:Option<Vec<u8>>,inspection:Option<Vec<u8>>, inspect_race:i32, captions:inspection::Captions,
     market:market::Market,
     exchange:barter::Exchange,
     guild:guild::GuildState,
@@ -427,7 +530,7 @@ struct Game {
     social:social::Social,
     fight:combat::Combat,
     fish:fishing::Fishing,
-    reports:reports::Reports,intro:intro::Intro,
+    reports:reports::Reports,intro:intro::Intro,signals:signals::Signals,
     arena:arena::Arena,
     selection:selection::Selection,
     quick:quick::Quick,
@@ -435,10 +538,12 @@ struct Game {
     waiting:Option<(Instant,&'static str)>,reopening:bool,creating:bool,
     roster_stamp:u32,roster_ack:bool,roster_ready:bool,
     race_request:bool,race_sent:u8,paint_query:bool,cape_version:Option<u64>,invalid_form:bool,
+    extended_creation:bool,selection_details:Vec<u8>,selection_flags:(usize,usize,bool),
+    roster_looks:Vec<u8>,
     list_at:Option<Instant>, pending:Option<u32>, target:u32,
     entities:Entities, world:Option<u32>, origin:[f32;3], items:net::dump::ItemList, trade:commerce::Commerce, skills:Vec<Ability>,
     quests:Vec<String>, token:u32, self_id:u32, teleport:Option<(u32,u32)>,
-    dialog:Option<(u32,usize)>, next_box:Option<(u32,usize)>, effects:net::dump::Effects,
+    dialog:Option<(u32,usize)>, next_box:std::collections::VecDeque<(u32,usize)>, parity:parity::Link, effects:net::dump::Effects,
 }
 impl Game {
     fn expect(&mut self,stage:&'static str){self.waiting=Some((Instant::now(),stage));}
@@ -449,6 +554,9 @@ impl Game {
         if self.world.is_none(){
             if self.creating||self.pending.is_some()||self.picked.is_some(){return true}
             match k {
+                62 if self.list_at.is_none()&&s.xbox_worlds.is_empty()=>{
+                    s.xbox_worlds=parity::installed(b);
+                }
                 1 if b.len()==8&&self.list_at.is_none()=>{
                     if let Some(sh)=self.shards.get(a as usize){
                         s.connect_shard(sh.endpoint,None);self.shards.clear();self.expect("retrieving characters");
@@ -469,17 +577,28 @@ impl Game {
                 }
                 51 if b.len()==8&&a==0x58421403&&d==0&&self.list_at.is_some()=>self.roster_ack=true,
                 55 if b.len()==8&&a==0x58421408&&self.list_at.is_some()=>{
-                    self.race_request=true;self.paint_query=d==0x58421409;
+                    self.extended_creation|=d==0x5842140d;
+                    self.race_request=true;self.paint_query=self.extended_creation||d==0x58421409;
                 }
                 56 if self.race_sent>0&&self.roster_ready&&self.list_at.is_some()=>{
-                    if let Some(form)=s.creation.as_ref().and_then(|c|community_form(c,s.race_options.as_ref(),b,self.roster_stamp)){
+                    let empty=net::creation::Creation::default();
+                    if let Some(form)=community_form(s.creation.as_ref().unwrap_or(&empty),s.race_options.as_ref(),b,self.roster_stamp,self.extended_creation){
                         s.create_character(&form);self.creating=true;self.expect("creating your character");
                     }else{self.invalid_form=true;}
                 }
-                52 if b.len()==24&&self.roster_ready&&self.list_at.is_some()&&d==self.roster_stamp=>{
+                52 if (b.len()==24||(b.len()==56&&self.extended_creation))&&self.roster_ready&&self.list_at.is_some()&&d==self.roster_stamp=>{
                     let (face,style,len,color)=(num(b,8),num(b,12),num(b,16),num(b,20));
                     if face<=3&&style<=3&&len<=3&&color<=7&&let Some(c)=self.characters.iter_mut()
                         .find(|c|c.server_id as u32==a&&(0..10).contains(&c.race)){
+                        if b.len()==56{
+                            let choices=s.select_info.get(&c.server_id).and_then(|info|{
+                                let opts=s.race_options.as_ref()?;
+                                let choices=original_choices(opts,info.race as i32,info.sex? as i32,&b[24..])?;
+                                choices.iter().all(|(key,_)|info.rows.contains(key)).then_some(choices)
+                            });
+                            let Some(choices)=choices else{self.invalid_form=true;return true;};
+                            c.options=choices;
+                        }
                         c.face=face as i64;c.hair_style=style as i64;c.hair_length=len as i64;c.hair_color=color as i64;
                         self.pending=Some(a);self.expect("entering the world");
                     }
@@ -502,6 +621,24 @@ impl Game {
         if k==59&&b.len()==8&&a==0x5842140c&&d==0{
             self.counter.enabled=true;
             self.trade.report=true; // Repeat the initial bag with a revision on each entry.
+            return true;
+        }
+        if k==60&&b.len()==8&&a==0x5842140d&&d==0{
+            self.parity.enabled=true;self.reports.hire_ready=true;self.trade.sets_dirty=true;
+            s.send(&[0x12,0x15,1]);return true;
+        }
+        if k==65&&b.len()==48&&self.parity.enabled&&self.selection.enabled{
+            if !self.exchange.active()&&!self.fight.dead{self.select_member(s,a,d,&string(&b[8..]));}
+            return true;
+        }
+        if k==64&&b.len()==8&&self.parity.enabled&&d==0{
+            self.training_items=self.equipment_stats(a);return true;
+        }
+        if k==63&&b.len()==20&&self.parity.enabled{
+            self.inspection=Some(self.describe(b));return true;
+        }
+        if k==61&&b.len()==8&&self.parity.enabled{
+            if let Some((id,answer))=self.parity.answer(a,d){s.send_msg(0x35,id,answer);}
             return true;
         }
         if self.counter.enabled&&matches!(k,19|20|24|25){
@@ -593,7 +730,7 @@ impl Game {
             }
             8 if d<=1=>self.attack_press(s,a,d!=0),
             9 if self.dialog.is_some_and(|(id,n)|a==id&&(d==255||(d as usize)<n.max(1)))=>{
-                s.send_msg(0x35,a,d as u8);self.dialog=self.next_box.take();
+                s.send_msg(0x35,a,d as u8);self.dialog=self.next_box.pop_front();
             }
             11 if d<=1&&self.items.items.iter().any(|x|x.inv_index==a)=>{
                 let mut w=Writer::op(0x3e);w.u32(a).u32(self.target).u8(d as u8);s.send(&w.data);
@@ -631,7 +768,9 @@ impl Game {
                 // A replacement game connection starts with no player. Discard
                 // transient state until its new world entry arrives.
                 let counter=std::mem::take(&mut self.counter);
-                *self=Self{picked:self.picked.take(),counter,reopening:true,..Default::default()};
+                let mut parity=std::mem::take(&mut self.parity);
+                parity.clear();
+                *self=Self{picked:self.picked.take(),counter,parity,reopening:true,..Default::default()};
                 self.expect("rejoining the world");packet(out,178,&[])?;
             }
             Event::ShardList(l)=>{
@@ -644,6 +783,7 @@ impl Game {
                 self.waiting=None;self.creating=false;
                 self.roster_stamp=self.roster_stamp.wrapping_add(1).max(1);
                 self.roster_ack=false;self.roster_ready=false;self.race_request=false;self.race_sent=0;
+                self.selection_details.clear();
                 self.list_at=Some(Instant::now());self.characters=l;
                 for c in self.characters.iter().take(32){character(&mut v,c);}
                 packet(out,103,&v)?;
@@ -654,14 +794,14 @@ impl Game {
             }
             Event::WorldEntry{self_id,player,dump}=>{
                 self.waiting=None;self.reopening=false;
-                if player.world_not_on_disc||!(0..6).contains(&player.world){
+                if !parity::playable(s,player.world as u32)||(player.world_not_on_disc&&player.world<6){
                     line(out,115,"This world is not on the Frontiers disc.")?;return Ok(false);
                 }
                 self.fight.sprite_ready=None;
                 self.world=Some(player.world as u32);self.target=u32::MAX;self.self_id=self_id as u32;
-                self.teleport=None;self.dialog=None;self.next_box=None;self.exchange.cancel(s,1);
+                self.teleport=None;self.dialog=None;self.next_box.clear();self.parity.clear();self.inspection=None;self.training_items=None;self.captions.clear();self.exchange.cancel(s,1);
                 self.entities=Entities::default();
-                self.frames=ActorFrames::default();
+                self.frames=ActorFrames::default();self.signals.clear();
                 self.origin=player.pos;
                 self.quick.load(&dump.text_sets);
                 self.selection.player_flag=dump.player.p2c as i32;
@@ -670,6 +810,7 @@ impl Game {
                 self.advancement.reset(dump.mastery.clone(),dump.player.p40 as i32,dump.player.p44 as i32);
                 self.workshop.reset(dump.craft_p78c0,dump.craft_slots);
                 self.services.reset(s);
+                self.inspect_race=player.race as i32;
                 self.fight=combat::Combat{level:player.level as i32,class:player.class as i32,..Default::default()};
                 let c=Character{name:player.name,server_id:self_id as i64,
                     model:self.picked.as_ref().map_or(0,|c|c.model),race:player.race,
@@ -706,11 +847,11 @@ impl Game {
             }
             Event::Teleport{world,pos,hpr,token}=>{
                 self.ride=None;self.vehicle=None;
-                if world>=6{line(out,115,"Destination requires an additional world.")?;return Ok(false);}
+                if !parity::playable(s,world as u32){line(out,115,"Destination requires an additional world.")?;return Ok(false);}
                 self.stop_looting(s);self.trade.banker=None;
-                self.dialog=None;self.next_box=None;
+                self.dialog=None;self.next_box.clear();self.parity.clear();
                 self.teleport=Some((token,world as u32));self.expect("loading the destination");
-                self.frames=ActorFrames::default();
+                self.frames=ActorFrames::default();self.signals.clear();
                 self.origin=pos;
                 words(&mut v,&[token,world as u32]);words(&mut v,&pos.map(f32::to_bits));words(&mut v,&[hpr[0].to_bits()]);
                 packet(out,111,&v)?;
@@ -737,6 +878,16 @@ impl Game {
                 if let Some(slot)=slot_of_channel(channel){
                     self.entities.live_look=s.live_look;
                     self.entities.channel(slot,&data,s.self_id,s.now(),100,|_|{});
+                    let next=self.entities.slots.get(slot).and_then(Option::as_ref)
+                        .and_then(|e|e.creature.as_ref().filter(|c|c.p256!=2&&c.name.len()==24)
+                            .map(|c|(e.id,c.name.as_str(),c.level as u32)));
+                    if let Some(bytes)=self.captions.observe(slot,next){s.send(&bytes);}
+                    if self.parity.enabled&&self.selection.enabled&&self.entities.slots.get(slot)
+                        .is_some_and(|e|e.as_ref().is_some_and(|e|e.id==self.target))
+                        &&let Some(id)=self.member_change(&self.social.members,&self.social.names){
+                        self.invalidate_member(s,out,id)?;
+                    }
+
                 }
             }
             Event::Action{id,action}=>{words(&mut v,&[id,action as u32]);packet(out,112,&v)?;}
@@ -755,8 +906,8 @@ impl Game {
                 self.reports.link_names(if show{&msg}else{""});
                 if show{
                     if msg.starts_with("Found a bug? Press F3,"){
-                        line(out,106,"Found a bug? Press Start, Back, Y, then Y to write a bug note to the host.")?;
-                    }else{line(out,106,&msg)?;}
+                        self.parity.chat(out,"Found a bug? Press Start, Back, Y, then Y to write a bug note to the host.",color)?;
+                    }else{self.parity.chat(out,&msg,color)?;}
                 }
             }
             Event::GroupChat{text,..}=>{
@@ -770,9 +921,9 @@ impl Game {
                 text(&mut v,&self.social.reply,32);packet(out,137,&v)?;
             }
             Event::Pet(id)=>{self.social.pet=id;packet(out,127,&id.unwrap_or(u32::MAX).to_le_bytes())?;}
-            Event::GroupRoster{ids,names}=>{social::roster(out,&ids,&names)?;self.social.members=ids;self.social.names=names;}
+            Event::GroupRoster{ids,names}=>self.party_update(s,out,ids,names)?,
             Event::GroupDisbanded|Event::GroupRemoved(_)=>{
-                self.social.members.clear();self.social.names.clear();social::roster(out,&[],&[])?;
+                self.party_update(s,out,Vec::new(),Vec::new())?;
                 if self.social.channel==2{self.social.channel=0;s.send_op_byte(0x0e,0);}
             }
             Event::GroupInvite{id,name,..}=>{
@@ -782,6 +933,11 @@ impl Game {
             Event::GroupInviteGone(id)if self.social.invite==Some(id)=>{
                 self.social.invite=None;social::invitation(out,None,"")?;
             }
+            Event::Opcode{op:0x1512,data} if self.parity.enabled=>{
+                if data==[1]{self.reports.exact_search=true;self.trade.report=true;}
+                else{self.reports.search_reply(&data);}
+            }
+            Event::Opcode{op:0x1510,data}=>self.captions.apply(&data),
             Event::Opcode{op:ride::OP_RIDE,data}=>{
                 match ride::read(&data){
                     Some(ride::Said::On(r))=>{
@@ -806,10 +962,13 @@ impl Game {
                 self.market.offered=num(&data,0)==1;self.trade.report=true;
             }
             Event::Opcode{op:0x0f02,data}=>self.fish_event(&data,out)?,
-            Event::Opcode{op:0x7ec5,data}=>self.intro.event(s,&data),
+            Event::Opcode{op:op@(0x7ea2|0x7ea3|0x7ec4|0x7ec5),data}=>{
+                if op==0x7ec5{self.intro.event(s,&data);}
+                self.signals.op(s,out,op,&data,self.parity.enabled)?;
+            }
             Event::ChatLinks(links)=>self.reports.links(links),
             Event::ItemLinkRecord{id,item} if self.reports.opening(id)=>self.reports.link_item(id,item.as_deref()),
-            Event::Opcode{op:op@(0x7ed8|0x7ed9|0x7eff|0x7e95|0x7ea1),data}=>self.reports.community_event(s,op,&data),
+            Event::Opcode{op:op@(0x7ed8|0x7ed9|0x7eff|0x7e95|0x7ea1|0x7e77|0x1511),data}=>self.reports.community_event(s,op,&data),
             Event::DpsMeter(m)=>self.reports.meter(m),
             Event::FactionTrack{known,name,standing}=>self.reports.track(known,name,standing),
             Event::Opcode{op:op@(0x7e21|0x7ef5|0x0840),data}=>self.reports.event(op,&data),
@@ -829,13 +988,15 @@ impl Game {
                 self.target_info(out,token,disposition,b,&title,&guild)?,
             Event::ProfanityFilter(on)=>line(out,106,if on{"Profanity filter on."}else{"Profanity filter off."})?,
             Event::PlayerP2C(flag)=>{self.selection.player_flag=flag;self.selection.dirty=true;}
+            Event::Dialog{id,text} if self.parity.enabled=>self.parity.offer(out,id,&text,&[])?,
+            Event::DialogBox{id,text,options} if self.parity.enabled=>self.parity.offer(out,id,&text,&options)?,
             Event::Dialog{id,text}=>{dialog(out,id,&text,&[],false,self.reports.extended(),self.reports.revision_f())?;}
             Event::DialogBox{id,text,options}=>{
                 if !options.is_empty(){
-                    let entry=Some((id,options.len()));
-                    if self.dialog.is_none(){self.dialog=entry;}
-                    else if self.next_box.is_none(){self.next_box=entry;}
-                    else{s.send_msg(0x35,id,255);return Ok(true);}
+                    let entry=(id,options.len());
+                    if self.dialog.is_none(){self.dialog=Some(entry);}
+                    else if self.next_box.len()<12{self.next_box.push_back(entry);}
+                    else{line(out,106,"Finish the open conversation, then speak to the character again.")?;return Ok(true);}
                 }
                 dialog(out,id,&text,&options,self.fight.sprite_ready.is_some(),self.reports.extended(),self.reports.revision_f())?;
             }
@@ -962,11 +1123,21 @@ impl WorldConnection{
 impl Drop for WorldConnection{fn drop(&mut self){self.quit();}}
 const ACCOUNT_PORT:u16=9735;
 const WORLD_PORT:u16=10070;
+// The desktop manager has its own private endpoints so another local
+// installation cannot accidentally receive its logins.
+fn local_ports()->(u16,u16) {
+    if std::env::var("EQOAX_MANAGED").as_deref()==Ok("1") &&
+       std::env::var("EQOAX_ISOLATED").as_deref()==Ok("1") {
+        (29735,30070)
+    } else {
+        (ACCOUNT_PORT,WORLD_PORT)
+    }
+}
 fn serve(out:&mut TcpStream,name:&str,mut password:zeroize::Zeroizing<String>,host:&gateway::Host)->io::Result<()>{
     use zeroize::Zeroize;
     let mut out=out;
     line(&mut out,101,"Connecting to account server...")?;
-    let login=match net::auth::login(("127.0.0.1",ACCOUNT_PORT),name,&password){
+    let login=match net::auth::login(("127.0.0.1",local_ports().0),name,&password){
         Ok(v)=>v,
         Err(net::auth::Error::Refused(_, _))=>{
             return line(&mut out,115,"Sign-in declined. Check your account, password and this server's registration rules.")
@@ -975,13 +1146,15 @@ fn serve(out:&mut TcpStream,name:&str,mut password:zeroize::Zeroizing<String>,ho
     };
     password.zeroize();
     let _online=host.join();
-    let Ok(session)=Session::connect(std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST,WORLD_PORT).into(),name,login.token)else{
+    let Ok(session)=Session::connect(std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST,local_ports().1).into(),name,login.token)else{
         return line(&mut out,115,"The host's game service is unavailable.")
     };
     let mut connection=WorldConnection{session,finished:false};
     let mut session=&mut connection.session;
     cape::set(false);
     let mut game=Game::default();game.expect("looking for worlds");
+    let map=host.map_settings();
+    let mut previous_map_flags=0;
     let mut buf=Vec::new();let mut input=[0u8;4096];
     let mut last=Instant::now();out.heard=last;let mut beat=last;
     loop{
@@ -1024,20 +1197,30 @@ fn serve(out:&mut TcpStream,name:&str,mut password:zeroize::Zeroizing<String>,ho
             combat::notify(&mut out,197,&[0x58421403,game.roster_stamp])?;
         }
         if game.invalid_form{game.invalid_form=false;combat::notify(&mut out,179,&[0])?;}
-        if game.race_request&&game.roster_ready&&game.world.is_none()&&game.picked.is_none()
-            &&let Some(c)=session.creation.as_ref(){
-            let version=1+u8::from(session.race_options.is_some());
-            if game.race_sent<version{
+        if game.paint_query&&let Some(raw)=session.race_looks.take()&&let Some(data)=named_outfits(&raw){
+            packet(&mut out,212,&data)?;
+            if game.world.is_none(){game.roster_looks=data;game.selection_details.clear();}
+        }
+        if game.race_request&&game.roster_ready&&game.world.is_none()&&game.picked.is_none(){
+            let version=u8::from(session.creation.is_some())+2*u8::from(session.race_options.is_some());
+            if game.race_sent!=version&&(session.creation.is_some()||game.extended_creation){
+                let empty=net::creation::Creation::default();
+                let c=session.creation.as_ref().unwrap_or(&empty);
                 let (list,steps)=race_catalog(c,session.race_options.as_ref(),game.roster_stamp);
                 packet(&mut out,208,&list)?;packet(&mut out,209,&steps)?;
                 if game.paint_query&&let Some(opts)=session.race_options.as_ref(){
-                    packet(&mut out,211,&body_regions(opts,game.roster_stamp))?;
+                    packet(&mut out,211,&body_regions(opts,game.roster_stamp,game.extended_creation))?;
+                    if game.extended_creation{packet(&mut out,229,&original_steps(opts,game.roster_stamp))?;}
                 }
+                if game.extended_creation{packet(&mut out,230,&class_catalog(c,game.roster_stamp))?;}
                 game.race_sent=version;
             }
-        }
-        if game.paint_query&&let Some(raw)=session.race_looks.take()&&let Some(data)=named_outfits(&raw){
-            packet(&mut out,212,&data)?;
+            let flags=(session.select_info.len(),session.class_labels.as_ref().map_or(0,|l|l.len()),session.race_options.is_some());
+            if game.extended_creation&&(game.selection_details.is_empty()||flags!=game.selection_flags){
+                game.selection_details=selection_details(&session,&game.characters,game.roster_stamp,&game.roster_looks);
+                game.selection_flags=flags;
+                packet(&mut out,228,&game.selection_details)?;
+            }
         }
         if game.paint_query&&session.capes&&game.cape_version!=Some(session.capes_changed){
             let mut v=Vec::new();
@@ -1055,16 +1238,20 @@ fn serve(out:&mut TcpStream,name:&str,mut password:zeroize::Zeroizing<String>,ho
             game.counter.flush(&mut out)?;
         }
         game.selection.status(&mut out)?;
+        let map_flags=map.flags(session.qol_off);
         if game.fight.sprite_ready.is_some()&&
-            (game.trade.report||game.trade.expansion!=session.expansion){
+            (game.trade.report||game.trade.expansion!=session.expansion||previous_map_flags!=map_flags){
+            previous_map_flags=map_flags;
             game.trade.report=false;
             game.trade.expansion=session.expansion;
             let by_item=game.market.offered&&game.market.features&9==9;
             if game.market.units!=by_item{
-                session.send_op_int(0x7e0b,by_item as u32);
+                session.send_op_int(0x7e0b,market::sale_form(by_item));
                 game.market.units=by_item;
             }
-            combat::notify(&mut out,191,&[0x58421403,session.expansion,game.market.features,by_item as u32])?;
+            let rules=(map.field(game.market.features,session.qol_off)&!(1<<29))
+                |(u32::from(game.reports.exact_search)<<29);
+            combat::notify(&mut out,191,&[0x58421403,session.expansion,rules,by_item as u32])?;
             game.bag(&mut out)?;
             game.trade.sets_dirty=true;
         }
@@ -1076,6 +1263,9 @@ fn serve(out:&mut TcpStream,name:&str,mut password:zeroize::Zeroizing<String>,ho
             game.arena.tick(&mut session,&mut out,&game.guild.player_name,game.reports.extended())?;
         }
         game.quick.flush(&mut out)?;
+        game.parity.flush(&mut out)?;
+        if let Some(body)=game.training_items.take(){packet(&mut out,222,&body)?;}
+        if let Some(body)=game.inspection.take(){packet(&mut out,221,&body)?;}
         game.market.flush(&mut out)?;
         game.barter_send(&mut out,&mut session)?;
         game.guild_send(&mut out)?;
@@ -1083,9 +1273,9 @@ fn serve(out:&mut TcpStream,name:&str,mut password:zeroize::Zeroizing<String>,ho
         game.advancement.write(&mut out)?;
         game.workshop.write(&mut out,&game.items)?;
         game.services.write(&mut out,&game.items)?;
-        if let Some(world)=game.world{game.guide.write(&mut session,&mut out,world,game.origin)?;}
+        if let Some(world)=game.world{game.guide.write(&mut session,&mut out,world,game.origin,map)?;}
         if game.world.is_some(){game.team.write(&mut session,&mut out)?;}
-        if game.list_at.is_some_and(|at|at.elapsed()>=Duration::from_secs(1))&&let Some(id)=game.pending.take(){
+        if !session.server_worlds_pending()&&game.list_at.is_some_and(|at|at.elapsed()>=Duration::from_secs(1))&&let Some(id)=game.pending.take(){
             if let Some(c)=game.characters.iter().find(|c|c.server_id as u32==id){
                 session.select_character(c);game.picked=Some(c.clone());
             }
@@ -1105,6 +1295,7 @@ fn serve(out:&mut TcpStream,name:&str,mut password:zeroize::Zeroizing<String>,ho
             if let Some(w)=game.world.filter(|_|game.teleport.is_none()){
                 game.climate.write(&mut session,&mut out,w,game.origin)?;
             }
+            if game.parity.enabled{game.signals.receive(&mut session);}
             actors(&mut out,&mut game,&session)?;last=Instant::now();
         }
         if game.world.is_some(){game.update_combat(&mut session,&mut out)?;}

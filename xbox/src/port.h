@@ -23,6 +23,7 @@ void read_pad(RwlPad *pad);
 void pad_vibrate(unsigned power,unsigned duration,unsigned mode);
 void game_init(const FrontLaunch *launch,int loaded);
 void game_loop(RwlPad pad,unsigned time);
+unsigned console_minutes(void);
 #ifdef __cplusplus
 }
 #endif
