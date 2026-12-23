@@ -1,10 +1,18 @@
 # Original Xbox to community host
 
-## 0.15.0 session extensions
+## 0.15.x session extensions
 
 The Xbox may report its installed community world numbers and checksums with request 62 before character selection. The host sends the matching list to the world. Six base worlds remain available without a report. Use the matching manager and client to access the additional regions.
 
 In the world, request 60 carries the little-endian words `0x5842140d, 0`. An opted-in session can answer the current dialogue by its identifier with 61, inspect an item with 63, request equipment totals with 64, or target a party member with 65. The listener checks selection state before acting on a party request. The earlier counter protocol remains in use.
+
+## Optional controller, map and arena messages
+
+In field rules (191), bit 28 disables automatic rotations and bit 27 offers single-action Quick Chat shortcuts in unused ability slots. The host derives these from the world's Auto-Cast and Spell Bars policy. An original-rules character lock disables both. These are presentation settings. No new spell, input sequence, server inventory slot or special chat command is created.
+
+World request 40 with two little-endian words, 2 and `0x58421501`, subscribes the open service map to spell vendor classes. Use `0x58421500` to unsubscribe. The host sends 231 only on change. Each row is a pair of 32-bit words for actor ID and class (0 through 15, or 255 for mixed stock). An empty payload clears the list. Quest locations, progress and map policy still use the existing rules.
+
+In world 20, request 40 with words 3 and `0x58421500 | mask` advertises prepared local media. Bit 0 means the arena song. Bit 1 means the finale. With no files the client sends no request. Event 232 carries two 32-bit words, the current song flag and a nonzero finale instance to start once, or zero. It never contains a filename or URL. Older hosts ignore both requests. Neither message replaces camera readiness or changes the server's encounter timer.
 
 ## Build 0.14.10 · Counter snapshots
 

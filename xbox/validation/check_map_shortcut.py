@@ -1,6 +1,6 @@
 """Exercise the Xbox map and compass code with generated MAP2 files, without a server.
 
-Run with an EQOA installation directory containing the six converted data/w*.map
+Run with an EQOA installation directory containing the converted data/w*.map
 files. Build a temporary desktop executable and substitute memory for the console
 save device, packet sender and UI text rasterizer.
 """
@@ -19,6 +19,9 @@ PRELUDE = r'''
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
+#include <map>
+#include <string>
+#include <vector>
 #include "port.h"
 #include "session.h"
 #include "hud_layout.hpp"
@@ -45,6 +48,7 @@ struct {Page page;unsigned cursor,which;} l;
 struct {
     field_hud::StartKey start_key;
     unsigned pressed,held,tick,attack,target;
+    FrontLaunch options;
 } g;
 unsigned pixels[640*480],pin_labels;
 struct Canvas {
@@ -61,16 +65,17 @@ struct Canvas {
     void text(...){} void prompt(...){} void row(...){} void window(...){} void title(...){} void wrap(...){}
 } c{pixels,640};
 Link s; RwlFrame view;
-unsigned filter_sent=999,attack_stops;
+unsigned filter_sent=999,attack_stops,services_sent;
 extern "C" int command(unsigned k,unsigned op,unsigned n){
-    assert(k==GUIDE_ACTION&&op==0);filter_sent=n;return 1;
+    assert(k==GUIDE_ACTION);
+    if(op==2){services_sent=n;return 1;}
+    assert(op==0);filter_sent=n;return 1;
 }
 extern "C" int request(unsigned,const void*,unsigned){return 1;}
-namespace notes {
-    unsigned scope=10;
-    struct {unsigned who=7;char quest[3][16];} data;
-    void toggle(const char *){} bool watched(const char *){return false;}
-}
+namespace start_entries {void begin(){}}
+const char *region_title(unsigned i){return i<6?word(worlds[i]):area_id::label(i);}
+struct HomeWorld {unsigned id;};
+struct {char account[32];} hosts;
 namespace instance { bool running;bool skip(){return running;} }
 namespace reports {bool send(unsigned,unsigned,unsigned,unsigned){return true;}}
 namespace quest_display {void draw(Canvas&,bool){}}
@@ -86,15 +91,20 @@ int horizontal(){return hit(PAD_RIGHT)-hit(PAD_LEFT);}
 void select(unsigned){}
 unsigned cycle(unsigned p,int d,unsigned n){return n?(p+n+d)%n:0;}
 const Entity *find(unsigned){return nullptr;}
-unsigned char saved[64];char last_path[32];
+std::map<std::string,std::vector<unsigned char>> saves;
 int save_set(const char *p,const void *b,unsigned n){
-    assert(n==sizeof saved&&strlen(p)<sizeof last_path);
-    strcpy(last_path,p);memcpy(saved,b,n);return true;
+    assert(strlen(p)<32);
+    const auto *v=static_cast<const unsigned char*>(b);
+    saves[p]={v,v+n};return true;
 }
 int save_get(const char *p,void *b,unsigned n){
-    if(strcmp(p,last_path)||n!=sizeof saved)return false;
-    memcpy(b,saved,n);return true;
+    auto it=saves.find(p);if(it==saves.end()||it->second.size()!=n)return false;
+    memcpy(b,it->second.data(),n);return true;
 }
+int save_preferences(const FrontLaunch *){return true;}
+void sound_settings(const FrontLaunch *){}
+#include "player_notes.inc"
+#include "character_options.inc"
 #include "navigation.inc"
 '''
 
@@ -106,6 +116,7 @@ void tap(unsigned key,unsigned held,unsigned now){
 }
 int main(){
     using namespace field_hud;
+    notes::scope=10;notes::roster_id=7;notes::enter();
     view.supported=true;view.walker[0]=16000;view.walker[2]=16000;
     guide_reset();root(Page::play);
     tap(start,start,100); assert(l.page==Page::menu);
@@ -122,7 +133,7 @@ int main(){
     open_map();assert(l.page==Page::play);
     puts("PASS press, tap, long hold, release, interruption, tick wrap and map lock");
     s.live_flags=map_shortcut;
-    for(unsigned world=0;world<6;world++){
+    for(unsigned world:{10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,0u,1u,2u,3u,4u,5u}){
         root(Page::play);s.player.world=world;
         assert(survey::open(world));
         // Read an actual cell centre on each disc map.
@@ -140,10 +151,10 @@ int main(){
         guide_draw(c);
     }
     guide_reset();guide_update();
-    for(unsigned i=0;i<6;i++)assert(route::nav.personal[i].set);
+    for(unsigned i=0;i<22;i++)assert(route::nav.personal[i].set==area_id::playable(i));
     notes::data.who++;guide_reset();guide_update();assert(!route::mine().set);
     notes::data.who--;guide_reset();guide_update();assert(route::mine().set);
-    puts("PASS 6 MAP2 regions, 7 zoom levels, 6 saved pins, character isolation");
+    puts("PASS 18 MAP2 regions, 7 zoom levels, 18 saved pins, character isolation");
     view.camera_direction[2]=-1;
     guide_hud(c);
     assert(pixels[70*640+64]==ivory&&pixels[70*640+63]==route::own);
@@ -169,7 +180,10 @@ int main(){
     tap(PAD_R3,PAD_R3,2950);assert(filter_sent==255&&!route::count());q.filter=255;
     tap(PAD_R3,PAD_R3,3000);assert(filter_sent==0);q.filter=0;
     tap(Y,Y,3050);assert(l.page==Page::marker);
-    q.offered=0;guide_update();assert(l.page==Page::atlas&&!route::count());
+    ++q.revision;guide_update();assert(l.page==Page::marker);
+    ++q.revision;q.pins[0].x+=10;guide_update();assert(l.page==Page::atlas);
+    ++q.revision;q.pins[0].x-=10;tap(Y,Y,3060);assert(l.page==Page::marker);
+    q.offered=0;guide_update();assert(l.page==Page::atlas&&!route::count()&&route::visible(route::mine()));
     q.offered=1;q.world=0;assert(!route::count());
     q.world=5;q.filter=255;route::nav.show_pins=false;
     root(Page::play);open_map("Test");assert(filter_sent==0&&route::nav.seek[0]);
@@ -181,6 +195,49 @@ int main(){
     assert(route::nav.x!=q.pins[0].x&&!route::nav.seek[0]);
     view.walker[0]=route::mine().x;guide_update();assert(!route::mine().set);
     puts("PASS marker permissions, filters, details, placement, revocation, arrival and removal");
+    q.steps=4;
+    for(unsigned i=0;i<4;++i)snprintf(q.journal[i].name,128,"Quest %u",i);
+    root(Page::objectives);
+    for(unsigned i=0;i<4;++i){l.cursor=i;tap(Y,Y,3400+i);}
+    assert(!notes::watched("Quest 3")&&notes::watched("Quest 0"));
+    strcpy(q.journal[0].name,"Fresh quest");
+    l.cursor=3;tap(Y,Y,3500);assert(notes::watched("Quest 3")&&!notes::watched("Quest 0"));
+    notes::roster_id=8;notes::enter();assert(!notes::watched("Quest 3"));
+    notes::roster_id=7;notes::enter();
+    assert(notes::watched("Quest 1")&&notes::watched("Quest 2")&&notes::watched("Quest 3"));
+    notes::scope=11;notes::enter();assert(!notes::watched("Quest 1"));
+    notes::scope=10;notes::enter();
+    s.members=1;s.group[0].id=123;s.guide.sender=123;s.guide.shared=1;
+    strcpy(s.guide.region,region_title(10));s.guide.gx=200;s.guide.gz=300;
+    guide_update();assert(route::nav.group.set&&!route::visible(route::nav.group));
+    s.player.world=10;guide_update();assert(route::visible(route::nav.group));
+    s.members=0;guide_update();assert(!route::nav.group.set);
+    puts("PASS stale cards, quest turnover, three live objectives, character and server isolation, group removal");
+    namespace loc=service_map;
+    auto &e=s.entities[0];e.id=456;e.model=1;e.role=0;e.flags=129;
+    auto name=[&](const char *n){strcpy(e.name,n);return loc::identify(e,false);};
+    assert(name("Coachwoman Dana")==loc::coach&&name("Banker Sandy")==loc::bank);
+    assert(name("Master Jin")==loc::trainer&&name("Armourer Faye")==loc::smith);
+    assert(name("Spell Seller")==loc::spells&&name("Spencer")==loc::merchant);
+    s.guide.vendors=1;s.guide.vendor[0]={e.id,7};
+    loc::live.mine=1;s.player.who.profession=2;
+    assert(name("Vendor")==loc::merchant);s.player.who.profession=7;assert(name("Vendor")==loc::spells);
+    e.role=2;assert(name("Banker Sandy")==loc::none);e.role=0;
+    e.flags=0;assert(name("Coachman Ronks")==loc::none);
+    e.flags=128;s.guide.vendors=0;s.label_count=1;s.labels[0].id=e.id;s.labels[0].mark=1;s.extras=2048;
+    q.filter=0;q.markers=0;
+    assert(name("Guard")==loc::none&&loc::identify(e,true)==loc::quest);
+    q.filter=2;assert(loc::identify(e,true)==loc::none);
+    q.markers=1;auto &mark=q.pins[0];mark.x=e.pos[0];mark.z=e.pos[2];strcpy(mark.npc,"Farmer");
+    assert(loc::identify(e,true)==loc::none);strcpy(mark.npc,e.name);
+    mark.x+=100;assert(loc::identify(e,true)==loc::none);
+    mark.x=e.pos[0];assert(loc::identify(e,true)==loc::quest);
+    q.filter=255;assert(loc::identify(e,true)==loc::none);q.filter=0;
+    q.offered=0;loc::live.enabled=1;s.player.world=5;root(Page::play);open_map();
+    s.entity_count=1;e.pos[0]=view.walker[0]+100;e.pos[2]=view.walker[2];
+    guide_update();assert(services_sent==0x58421501);guide_draw(c);
+    root(Page::play);guide_update();assert(services_sent==0x58421500);
+    puts("PASS seven NPC roles, permissions, spell class, player exclusion and opt-in subscription");
     survey::close();
 }
 '''

@@ -88,21 +88,3 @@ static unsigned sheet_triangle(const unsigned t[3],unsigned n,unsigned nused,int
     }
     return n;
 }
-
-static void clip_scenery(const Draw *d,const uint16_t *ix,unsigned nused,unsigned mask,unsigned steps){
-    memset(remap,0,nused*sizeof *remap);
-    for(unsigned i=0;i<d->mesh->passes;i++){
-        Surface selected;
-        const Surface *s=near_texture_pass(surfaces(d->mesh)+i,i,mask,steps,&selected);
-        if(skip_pass(d,i)){ix+=s->indices;continue;}
-        unsigned n=0;
-        int bound_material=0,single_batch=1;
-        for(unsigned j=0;j<s->indices;j+=3,ix+=3){
-            unsigned t[3]={ix[0],ix[1],ix[2]};
-            if(depths[t[0]]<near_plane&&depths[t[1]]<near_plane&&depths[t[2]]<near_plane)continue;
-            if(!bound_material){material(MEDIA_WORLD,s,d->place,d->tint,NULL);bound_material=1;}
-            n=clip_triangle(t,n,nused,&single_batch);
-        }
-        submit(n);
-    }
-}

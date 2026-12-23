@@ -13,7 +13,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 
 import gm
-from profiles import Profiles, load_settings, configure, bank_mode_locked, atomic, DB_FILE
+from profiles import Profiles, load_settings, configure, bank_mode_locked, atomic, DB_FILE, terrain_summary
 from runtime import World
 
 from game_rules import OPTIONS, RULE_GROUPS, QOL_LOCKED
@@ -23,9 +23,9 @@ INK, MUTED, ACCENT, LIGHT = '#192520','#52605a','#186047','#b3de76'
 FACE, SEMI = 'Segoe UI','Segoe UI Semibold'
 FROZEN = getattr(sys,'frozen',False)
 PAYLOAD = (Path(sys._MEIPASS)/'payload' if FROZEN else
-           Path(__file__).resolve().parents[1]/'dist/work-0.15.0/payload')
+           Path(__file__).resolve().parents[1]/'dist/work-0.15.1/payload')
 HOME = Path(os.environ.get('LOCALAPPDATA',Path.home()))/'EQOA-X'/'Server'
-VERSION = '0.15.0'
+VERSION = '0.15.1'
 
 
 def label(frame, text, sz=10, fg=INK, weight='normal', **kw):
@@ -388,7 +388,7 @@ class Manager:
           ('Private backups','Restore to a new profile. Backups include player data and the server key. Keep them private.',
            [('Back up now',self.backup,'idle'),('Restore ZIP…',lambda:self.create('restore'),'off'),
             ('From GM snapshot…',lambda:self.create('snapshot'),'off'),('Open backups',self.open_backups,'idle')]),
-          ('World data','Import a North American Frontiers disc for local terrain, weather and combat data in all six regions.',
+          ('World data','Without terrain, moving NPCs can float or sink on hills. Stop the server to import your North American Frontiers ISO. This adds terrain, weather and combat data for six original worlds and builds twelve community worlds.',
            [('Import ISO…',self.import_iso,'off')]),
           ('Starter database','',[('Download',self.download,'off'),('Select local file…',self.manual,'off')])]:
             label(p,title,12,INK,'bold').pack(anchor='w')
@@ -462,8 +462,7 @@ class Manager:
         c=self.world.settings if running else self.current
         self.name.configure(text=c['name'])
         self.players.configure(text=f'{self.world.online if online else 0} of {c["players"]} online')
-        self.mode.configure(text='Disc + community worlds' if (self.p/'worlds/world10.json').is_file()
-                            else 'Disc, 6 regions' if (self.p/'worlds').exists() else 'Community')
+        self.mode.configure(text=self.data_mode,fg='#885208' if self.terrain_note else INK)
         self.discovery.configure(text='Enabled' if c['lan_discovery'] else 'Off')
         if running:
             ips=self.world.addresses if c['bind']=='0.0.0.0' else [c['bind']]
@@ -570,6 +569,7 @@ class Manager:
         self.load()
 
     def load(self):
+        self.data_mode,self.terrain_note=terrain_summary(self.p)
         self.current=load_settings(self.p)
         self.bank_locked=bank_mode_locked(self.p)
         self.loaded=False
@@ -577,7 +577,7 @@ class Manager:
             var.set(self.current[key])
         self.loaded=True
         self.dirty=False
-        self.info.set('Ready')
+        self.info.set(self.terrain_note or 'Ready')
         self.update()
 
     def allow_change(self):
@@ -668,8 +668,11 @@ class Manager:
     def import_iso(self):
         image=filedialog.askopenfilename(title='North American Frontiers PS2 disc image',filetypes=[('ISO image','*.iso')])
         if image:
+            def finish(_):
+                self.data_mode,self.terrain_note=terrain_summary(self.p)
+                self.info.set(self.terrain_note or 'Disc import complete.')
             self.task('Importing local world data. This may take several minutes…',
-                      lambda:self.store.import_disc(self.p,image,self.log),lambda _:self.info.set('Disc import complete.'))
+                      lambda:self.store.import_disc(self.p,image,self.log),finish)
 
     def copy(self):
         if not self.world or self.endpoint.get() not in self.endpoints:
@@ -688,10 +691,13 @@ class Manager:
     def start(self):
         if self.waiting or self.world or not self.allow_change():
             return
+        self.data_mode,self.terrain_note=terrain_summary(self.p)
         self.status='Starting'
         self.world=World(self.store,self.p,self.log)
         def ready(w):
             self.status='Running'
+            if self.terrain_note:
+                self.log(self.terrain_note)
             self.info.set('Ready. Select the address on your Xbox network.')
             self.log(self.info.get())
         def failed(error):

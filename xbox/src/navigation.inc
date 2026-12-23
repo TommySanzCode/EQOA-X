@@ -9,7 +9,7 @@ struct State{
     float x,z;
     int scale,focus;
     unsigned shared,sent,at,revision;
-    bool show_pins,loaded,armed,follow;
+    bool show_pins,loaded,armed,follow,services;
     Point personal[22],group,proposal;
     Removal abandon;
     QuestPin card;
@@ -77,9 +77,10 @@ const char *member(unsigned id){
     return nullptr;
 }
 bool visible(const Point &p){return p.set&&p.world==s.player.world;}
-unsigned count(){
-    return nav.show_pins&&s.guide.offered&&s.guide.filter!=255&&s.guide.world==s.player.world?s.guide.markers:0;
+bool marks_enabled(){
+    return nav.show_pins&&s.guide.offered&&s.guide.filter!=255&&s.guide.world==s.player.world;
 }
+unsigned count(){return marks_enabled()?s.guide.markers:0;}
 float unit(){return nav.scale/2000.f;}
 const QuestPin *nearby(){
     const QuestPin *found=nullptr;float best=13.f/unit();
@@ -207,14 +208,26 @@ void guide_reset(){
 bool guide_page(){return l.page==Page::journal||(l.page>=Page::atlas&&l.page<=Page::share_pin);}
 void guide_update(){
     using namespace route;
+    const bool vendors=l.page==Page::atlas&&service_map::live.enabled&&
+        !(s.live_flags&field_hud::map_locked);
+    if(vendors!=nav.services&&command(GUIDE_ACTION,2,0x58421500u+unsigned(vendors))){
+        nav.services=vendors;s.guide.vendors=0;
+    }
     if(s.live_flags&field_hud::map_locked){
         if(l.page==Page::atlas||l.page==Page::marker||l.page==Page::share_pin){
             survey::close();root(Page::play);g.pressed=0;
         }
         return;
     }
-    if(l.page==Page::marker&&!count()){
-        pop();nav.focus=-1;nav.card={};g.pressed=0;
+    if(l.page==Page::marker&&(!count()||nav.revision!=s.guide.revision)){
+        // Never mark a stale quest card after the server changes the step.
+        // Other nearby pins can update independently while reading it.
+        bool listed=false;
+        for(unsigned i=0;i<count();i++)if(!memcmp(&nav.card,&s.guide.pins[i],sizeof nav.card)){
+            listed=true;break;
+        }
+        nav.revision=s.guide.revision;nav.focus=-1;
+        if(!listed){pop();nav.card={};g.pressed=0;}
     }
     if(!nav.loaded)restore();
     if(s.guide.shared!=nav.shared){
@@ -395,6 +408,22 @@ void draw_map(Canvas &c){
         }
     }
     int a,b;
+    const Entity *service=nullptr;
+    service_map::Role role=service_map::none;
+    int best=13*13;
+    // Render below quest markers, party members, player and destination.
+    // No extra name boxes at the world scale or when services are off.
+    if(service_map::live.enabled&&nav.scale>=256)for(unsigned i=0;i<s.entity_count;i++){
+        const auto &e=s.entities[i];
+        if(e.id==s.player.who.id||!locate(e.pos[0],e.pos[2],a,b))continue;
+        const auto t=service_map::identify(e,marks_enabled());
+        if(t==service_map::none)continue;
+        unsigned key=service_map::live.color[t];
+        unsigned color=key?character_options::swatches[key]:character_options::role(character_options::npc,0xffd4c06f);
+        c.box(a-2,b-2,5,5,ink);c.box(a-1,b-1,3,3,color);
+        int distance=(a-cx)*(a-cx)+(b-cy)*(b-cy);
+        if(distance<best){best=distance;role=t;service=&e;}
+    }
     for(unsigned i=0;i<count();i++){
         auto &p=s.guide.pins[i];if(!locate(p.x,p.z,a,b))continue;
         unsigned shade=p.flags&2?dim:p.flags&1?green:p.kind==1?gold:ivory;
@@ -439,6 +468,9 @@ void draw_map(Canvas &c){
     if(near){
         snprintf(buf,sizeof buf,"%s   %s",near->kind==1?"Offer":"Step",near->name);
         c.text(53,339,buf,gold,442);
+    }else if(service){
+        snprintf(buf,sizeof buf,"%s   %s",service_map::titles[role],service->name);
+        c.text(53,339,buf,sand,442);
     }else{
         snprintf(buf,sizeof buf,"X %d    Z %d     %s",(int)roundf(nav.x),(int)roundf(nav.z),s.guide.offered?(nav.show_pins?labels[filter_index()]:"Markers off"):"");
         c.text(53,339,buf,sand,442);
@@ -512,6 +544,7 @@ void guide_draw(Canvas &c){
 void guide_hud(Canvas &c){
     using namespace route;
     char buf[160];
+    if(s.live_flags&field_hud::map_locked)return;
     int top=153;
     for(const auto &watch:notes::data.quest)if(*watch){
         for(unsigned i=0;i<s.guide.steps;i++){
@@ -532,7 +565,7 @@ void guide_hud(Canvas &c){
     }
     // The original 44-pixel compass occupies (39,54) in the 448-line
     // interface. Keep the two pin radii distinct when bearings overlap.
-    if((s.live_flags&field_hud::map_locked)||!view.supported)return;
+    if(!view.supported)return;
     auto compass=[&](const Point &p,unsigned color,float radius){
         if(!visible(p))return;
         float dx=p.x-view.walker[0],dz=p.z-view.walker[2];

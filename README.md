@@ -30,9 +30,15 @@ You'll need the North American PS2 release of **Frontiers** (SLUS_207.44, versio
 
 This repository contains no disc image, converted media, Xbox executables, player accounts or saved worlds. Keep your generated game folder private.
 
-## Version 0.15.0
+## Version 0.15.1
 
 The Windows [converter](xbox/converter/README.md) builds from a personal Frontiers disc offline. The [server manager](xbox/manager/README.md) controls one world at a time and downloads a verified starting database on first launch. Hosts can import local terrain and combat data separately. See the [GM guide](xbox/manager/GM-TOOLS.md) and [quest revision notes](xbox/server/versions/README.md) before changing a world.
+
+This update uses native 4:3 video and cuts down on work in crowded towns. The client skips characters hidden behind solid walls and spends less time lighting scenery outside the picture. Auto brings fog closer when frame rates stay low. You may see less distant detail in busy areas.
+
+In the world, press **Start** and then **Back** for World Status. **White** toggles the FPS meter, which starts hidden. **Black** switches between Auto and the original view distance for this session. See [the performance checks](xbox/validation/performance/README.md) for details.
+
+Upgrading from 0.15.0? Run the new converter with your own disc and copy the complete EQOA folder into a new directory on your Xbox. On the host, back up the profile and stop the old server before opening the new manager.
 
 The desktop programs use separate build instructions. The source build steps above are for developers who want to build the game directly.
 

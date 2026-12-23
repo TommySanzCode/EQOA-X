@@ -2,7 +2,7 @@
 // edits and confirm-before-save flow. The filter is an offered extension.
 FrontLaunch prefs;
 namespace option_ui {
-enum Tab : unsigned { menu, game, interface_page, sound, confirm, saving, failed, display, color };
+enum Tab : unsigned { menu, game, interface_page, sound, confirm, saving, failed, display, color, playlist, services };
 enum : unsigned { off=0,high=1,medium=2 };
 struct FilterRecord {unsigned tag,tier,check;};
 constexpr unsigned filter_tag=0x31465845;
@@ -17,7 +17,7 @@ void load(){
     loaded=true;
 }
 unsigned rows(){
-    if(l.which==display)return 9;
+    if(l.which==display||l.which==services)return 9;
     if(l.which==color)return 8;
     return l.which==game?3:l.which==interface_page?(s.filter_state?6:5):4;
 }
@@ -28,6 +28,7 @@ void save(){
     // A host without tiers neither reads nor changes the saved preference.
     if(!character_options::store(prefs,character_options::edit,character_options::local_edit)){l.which=failed;return;}
     g.options=prefs;
+    if(!service_map::save()){l.which=failed;return;}
     if(s.filter_state&&edit!=tier){
         const FilterRecord r={filter_tag,edit,~edit};
         if(!save_set(filter_file,&r,sizeof r)){l.which=failed;return;}
@@ -37,7 +38,12 @@ void save(){
     pop();
 }
 void adjust(int d){
-    if(l.which==display||l.which==color){
+    if(l.which==services){
+        auto &r=service_map::edit;
+        if(!l.cursor)r.enabled^=1;
+        else if(l.cursor==8)r.mine^=1;
+        else if(l.cursor<8)r.color[l.cursor-1]=cycle(r.color[l.cursor-1],d,23);
+    }else if(l.which==display||l.which==color){
         if(l.which==display&&l.cursor==8)character_options::local_edit^=character_options::same_floor;
         else character_options::adjust(l.cursor+(l.which==display?0:8),d);
     }else if(l.which==game){
@@ -82,6 +88,7 @@ bool settings_music_preview(){
 void settings_begin(){
     option_ui::load();
     option_ui::edit=option_ui::tier;
+    service_map::edit=service_map::live;
     prefs=g.options;
     character_options::edit=character_options::live;
     character_options::local_edit=character_options::local;
@@ -89,6 +96,20 @@ void settings_begin(){
 }
 void settings_keys(){
     namespace o=option_ui;
+    if(l.which==o::sound&&hit(X)){
+        l.which=o::playlist;sound_ui(8);return;
+    }
+    if(l.which==o::playlist){
+        auto &dj=disc_music::player;
+        int v=vertical(),h=horizontal();
+        if(hit(B)){l.which=o::sound;sound_ui(8);return;}
+        if(hit(A))dj.toggle(g.tick);
+        else if(hit(X))dj.repeat=disc_music::Repeat((unsigned(dj.repeat)+1)%3);
+        else if(hit(Y))dj.shuffle=!dj.shuffle;
+        else if(v||h)dj.select(v?v:h*7);
+        else return;
+        sound_ui(11);return;
+    }
     if(l.which==o::saving){
         if(!--o::frames)o::save();
         return;
@@ -108,6 +129,8 @@ void settings_keys(){
         }
         return;
     }
+    if(l.which==o::color&&hit(X)){l.which=o::services;l.cursor=0;sound_ui(8);return;}
+    if(l.which==o::services&&hit(B)){l.which=o::color;l.cursor=6;sound_ui(8);return;}
     if(hit(Y)&&(l.which==o::menu||l.which==o::display||l.which==o::color)){
         l.which=l.which==o::display?o::color:o::display;l.cursor=0;sound_ui(8);return;
     }

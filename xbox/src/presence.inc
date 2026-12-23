@@ -4,6 +4,7 @@ struct RemotePose {
     unsigned id,model,at,period;
     float amount(unsigned tick)const{return period?fminf(1.f,(tick-at)/float(period)):1.f;}
     float from[3],to[3],start,turn,tilt,rise;
+    npc_ground::Track ground;
 };
 struct Interpolation {
     RemotePose samples[2][MAX_ENTITIES];
@@ -29,7 +30,7 @@ void smooth_actors(){
             auto &e=s.entities[j];auto &q=next[j];
             q.id=e.id;q.model=e.model;q.at=g.tick;q.period=period;
             memcpy(q.from,e.pos,12);memcpy(q.to,e.pos,12);q.start=e.heading;q.turn=0;
-            q.tilt=e.pitch;q.rise=0;
+            q.tilt=e.pitch;q.rise=0;q.ground={};
             if(elapsed>450||e.id==s.player.who.id)continue;
             for(unsigned k=first[bucket(q.id)];k;k=link[k-1]){
                 auto &a=prev[k-1];
@@ -37,10 +38,12 @@ void smooth_actors(){
                 float dist=0;
                 for(int i=0;i<3;i++){float d=a.to[i]-q.to[i];dist+=d*d;}
                 if(dist>64.f)break;
-                // A stationary player can be repeated in packets about another
-                // actor. Do not restart the last step or turn on identical poses.
-                if(e.role==2&&dist==0.f&&fabsf(e.heading-(a.start+a.turn))<.0001f&&
+                // Repeating a pose during another entity's update should
+                // let the current step or turn finish.
+                if(dist==0.f&&fabsf(e.heading-(a.start+a.turn))<.0001f&&
                    fabsf(e.pitch-(a.tilt+a.rise))<.0001f){q=a;break;}
+                q.ground=a.ground;
+                if(q.to[0]!=a.to[0]||q.to[2]!=a.to[2])q.ground.moved=true;
                 const float u=a.amount(g.tick);
                 for(int i=0;i<3;i++)q.from[i]=a.from[i]+(a.to[i]-a.from[i])*u;
                 q.start=a.start+a.turn*u;
@@ -62,13 +65,34 @@ void smooth_actors(){
     }
 }
 
+// Name joints, attachments, shadows and effects follow this transform.
+// Preserve the network position for interaction and interpolation.
+void ground_creature(Creature &a,const Entity &e,unsigned index,const float *eye){
+    if(index>=motion.count)return;
+    auto &q=motion.samples[motion.side][index];
+    if(q.id!=e.id||q.model!=e.model)return;
+    auto &t=q.ground;
+    if(!npc_ground::allowed(e.kind,e.role,e.gait,e.walk_flags)||(e.status&1)){
+        t={};return;
+    }
+    t.update(e.gait==1||e.gait==2||e.gait==3||e.gait==10||e.gait==11,e.gait==14,g.tick);
+    if(!t.moved&&!t.dead)return; // preserve deliberately placed stationary spawns
+    const float dx=a.pos[0]-eye[0],dz=a.pos[2]-eye[2];
+    if(dx*dx+dz*dz>=54*54)return;
+    if(!npc_ground::support(t.floor,{a.pos[0],a.pos[1],a.pos[2]}))return;
+    auto info=media_actor(a.model);
+    if(!info||!info->anim_size)return;
+    a.pos[1]=t.floor.height;
+    npc_ground::tilt(t.floor,info->skeleton,a.heading,t.death(g.tick),a.pitch,a.roll);
+}
+
 bool in_group(unsigned id){
     for(unsigned j=0;j<s.members;j++)if(s.group[j].id==id)return true;
     return false;
 }
 void names(Canvas &c){
-    // VINameSprite anchors at node 3 plus 0.6. Use the fallback head
-    // position if there is no named joint on this model.
+    // VINameSprite is attached to the name joint. A static sign can have
+    // its own invisible actor for the caption. The sign itself has no plate.
     struct Label {const char *text;float distance;int left,top,width;float head[3];};
     Label options[MAX_ENTITIES];
     unsigned char order[MAX_ENTITIES];
@@ -98,7 +122,10 @@ void names(Canvas &c){
             snprintf(full[row],sizeof full[row],"%s",temp);name=full[row];
         }
         float p[3]={foot[0],foot[1]+2.f,foot[2]},m[16],x,y;
-        if(actor_slot(id,3,m)==2)for(int k=0;k<3;k++)p[k]=m[12+k]+.6f*m[4+k];
+        const int node=actor_slot(id,3,m);
+        if(node==2){
+            for(int k=0;k<3;k++)p[k]=m[12+k]+.6f*m[4+k];
+        }else if(node==1||e.role!=2)return; // only a player still loading gets a fallback
         if(!project(p,x,y))return;
         int w=c.width(name),left=320+(int)(320*x)-w/2,top=240-(int)(224*y)-14;
         if(left<24||left+w>=616||top<38||top>405)return;

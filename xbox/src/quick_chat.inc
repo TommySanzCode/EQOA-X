@@ -5,13 +5,15 @@ constexpr unsigned directions[]={PAD_UP,PAD_LEFT,PAD_RIGHT,PAD_DOWN};
 struct {
     unsigned seq,id,path[4],depth,slot,frames,sent;
     QuickEntry draft;
+    bool placing;
+    unsigned pick;
 } menu;
 bool active(){return l.page==Page::quick_chat||l.page==Page::quick_edit||l.page==Page::quick_command;}
 unsigned next(){return menu.seq==none?1:menu.seq+1;}
 bool fetch(unsigned id){
     unsigned req[]={0,next(),id};
     if(!request(QUICK_CHOICE,req,sizeof req)){hint("Quick chat unavailable.");return false;}
-    menu.seq=req[1];menu.id=id;menu.slot=none;menu.frames=0;menu.sent=g.tick;
+    menu.seq=req[1];menu.id=id;menu.slot=none;menu.placing=false;menu.frames=0;menu.sent=g.tick;
     return true;
 }
 bool ready(){return s.quick.seq==menu.seq&&s.quick.id==menu.id;}
@@ -63,6 +65,7 @@ void say(const char *raw){
     }
     if(n&&(play_time::local(buf)||request(CHAT,buf,n)))root(Page::play);
 }
+void perform(const char *line,unsigned page);
 void run(unsigned i){
     const auto &e=s.quick.rows[i];
     if(!*e.line){
@@ -71,11 +74,18 @@ void run(unsigned i){
         if(fetch(e.child))menu.path[menu.depth++]=parent;
         return;
     }
-    if(e.line[0]!='|'){say(e.line);return;}
-    int k=command_number(e.line);
+    perform(e.line,menu.id);
+}
+void use_gem(unsigned i){
+    if(i>=10||slot(i)||s.dead)return;
+    if(auto gem=quick_gems::empty(i))perform(gem->line,0);
+}
+void perform(const char *line,unsigned page){
+    if(line[0]!='|'){say(line);return;}
+    int k=command_number(line);
     if(k<0||!available(k)){hint("Command unavailable on this Xbox.");return;}
     if(k<4){
-        unsigned req[]={2,next(),menu.id,unsigned(k)};
+        unsigned req[]={2,next(),page,unsigned(k)};
         if(request(QUICK_CHOICE,req,sizeof req))root(Page::play);
         return;
     }
@@ -84,6 +94,19 @@ void run(unsigned i){
     root(Page::play);choose(it);
 }
 void keys(){
+    if(l.page==Page::quick_edit&&menu.placing){
+        if(hit(B)||!quick_gems::allowed()){menu.placing=false;return;}
+        const int move=vertical();
+        if(move)menu.pick=menu.pick/5*5+cycle(menu.pick%5,move,5);
+        if(horizontal())menu.pick=(menu.pick+5)%10;
+        if(hit(A)){
+            if(slot(menu.pick)){hint("A memorized ability owns this slot.");return;}
+            if(!quick_gems::put(menu.pick,menu.draft)){hint("Choose a named Quick Chat action.");return;}
+            g.bars.choose_spell(menu.pick);
+            menu.placing=false;menu.slot=none;root(Page::play);
+        }
+        return;
+    }
     if(hit(B)){
         if(l.page!=Page::quick_chat){if(l.page==Page::quick_edit)menu.slot=none;pop();return;}
         if(menu.depth){if(fetch(menu.path[menu.depth-1]))--menu.depth;}
@@ -101,7 +124,14 @@ void keys(){
     }
     if(l.page==Page::quick_edit){
         auto &e=menu.draft;
-        if(hit(A))edit_line(50,63,"Quick chat title",e.label);
+        if(hit(PAD_BLACK)&&e.child==none&&quick_gems::allowed()){
+            int k=command_number(e.line);
+            if(!*e.label||!*e.line||(e.line[0]=='|'&&(k<0||!available(k)))){
+                hint("Choose a title and a valid action first.");return;
+            }
+            menu.placing=true;
+            menu.pick=g.bars.bar<2&&g.bars.index()<5?g.bars.bar*5+g.bars.index():0;
+        }else if(hit(A))edit_line(50,63,"Quick chat title",e.label);
         else if(hit(X)&&e.child==none)edit_line(51,127,"Quick chat message",e.line[0]=='|'?"":e.line);
         else if(hit(Y)&&e.child==none)push(Page::quick_command);
         else if(hit(start)){
@@ -142,13 +172,33 @@ void draw(Canvas &c){
     }
     if(l.page==Page::quick_edit){
         const auto &e=menu.draft;
+        if(menu.placing){
+            const unsigned page=menu.pick/5;
+            c.window(93,69,454,326);
+            c.title(139,56,362,page?"Ability Bar 2":"Ability Bar 1");
+            c.center(98,"Left / Right   Change bar",sand);
+            for(unsigned i=page*5;i<page*5+5;i++){
+                const int y=132+int(i%5)*34;
+                auto *a=slot(i);
+                auto *gem=quick_gems::empty(i);
+                c.row(123,y,394,menu.pick==i);
+                c.text(140,y+3,a?"Spell":gem?"Quick":"Empty",a?dim:gold,214);
+                c.text(220,y+3,a?a->name:gem?gem->label:"-",a?dim:ivory,502);
+            }
+            auto *old=quick_gems::empty(menu.pick);
+            const char *action=slot(menu.pick)?"Memorized ability":!old?"Set shortcut":
+                strcmp(old->line,e.line)?"Replace shortcut":"Remove shortcut";
+            c.center(312,action,gold);
+            c.prompt(350,"A  Select    B  Back",gold);return;
+        }
         int k=command_number(e.line);
         c.window(82,112,476,212);c.title(157,99,326,"Edit Quick Chat");
         c.text(110,145,"Title",gold);c.text(207,145,e.label,ivory,533);
         c.text(110,181,"Action",gold);
         c.wrap(207,181,320,k>=0?word(shortcuts[k].word):*e.line?e.line:"Submenu",3,ivory);
         c.prompt(250,e.child==none?"A  Title    X  Text    Y  Command":"A  Title",gold);
-        c.prompt(283,"Start  Save    B  Cancel",gold);return;
+        c.prompt(283,e.child==none&&quick_gems::allowed()?
+            "Start  Save    Black  Ability bar    B  Cancel":"Start  Save    B  Cancel",gold);return;
     }
     c.window(95,108,450,231);c.title(186,95,268,"Quick Chat");
     if(!ready()){c.center(203,"Reading choices...",ivory);return;}

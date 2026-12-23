@@ -246,6 +246,7 @@ fn actors(s:&mut TcpStream,game:&mut Game,network:&Session)->io::Result<()>{
     let mut labels=Vec::new();
     let present=game.parity.enabled&&game.signals.any();
     let mut holders=Vec::new();
+    let mut vendors=Vec::new();
     for a in nearby.into_iter().take(48){
         let c=a.creature.as_ref();
         if game.fight.sprite_ready.is_some()&&let Some(body)=c{
@@ -256,6 +257,11 @@ fn actors(s:&mut TcpStream,game:&mut Game,network:&Session)->io::Result<()>{
             }
         }
         let id=if a.drawn_model!=0{a.drawn_model}else{a.model};
+        if game.guide.services&&let Some(body)=c.filter(|b|b.p256<2&&b.npc_flags&128!=0)
+            &&let Some(&job)=network.spell_merchants.get(&body.name){
+            // Class 255 means the shop has no predominant class.
+            words(&mut vendors,&[a.id,if job<=15{u32::from(job)}else{255}]);
+        }
         if present&&let Some(body)=c.filter(|c|c.p256<2){
             holders.push(signals::Holder{id:a.id,model:id,name:net::npctint::key(&body.name),
                 pos:a.actor_pos,yaw:a.actor_hpr[0],scale:if a.scale>0.{a.scale}else{1.}});
@@ -302,6 +308,7 @@ fn actors(s:&mut TcpStream,game:&mut Game,network:&Session)->io::Result<()>{
         packet(s,201,&labels)?;game.reports.labels=labels;
     }
     if present&&let Some(world)=game.world{game.signals.emit(s,world,&holders,game.origin)?;}
+    game.guide.spell_shops(s,vendors)?;
     game.frames.send(s,out)
 }
 fn movement(s:&mut Session,b:&[u8]){
@@ -705,7 +712,13 @@ impl Game {
         }
         if k==38{self.services.help(s,b,&self.guild.player_name);return true;}
         if k==39&&!self.exchange.active()&&!self.fight.dead{self.services.repair(s,b,&self.items);return true;}
-        if k==40&&!self.exchange.active()&&!self.fight.dead{self.guide.input(s,b,&self.quests);return true;}
+        if k==40&&b.len()==8&&a==3&&self.world==Some(20)&&self.reports.extended(){
+            self.intro.files(d);return true;
+        }
+        // Let a map close unsubscribe even if a trade or death just started.
+        if k==40&&((a==2&&d==0x58421500)||(!self.exchange.active()&&!self.fight.dead)){
+            self.guide.input(s,b,&self.quests);return true;
+        }
         if k==41{self.team_input(s,b);return true;}
         if k==26&&b.len()==20{
             if self.reports.revision_f()&&!self.exchange.active()&&!self.fight.dead
@@ -755,6 +768,7 @@ impl Game {
                     if self.world!=Some(world){self.entities=Entities::default();}
                     self.select_actor(s,u32::MAX,0);
                     self.world=Some(world);self.teleport=None;self.waiting=None;
+                    if world!=20{self.intro.leave_arena();}
                 }
             }
             _=>{}
@@ -799,6 +813,7 @@ impl Game {
                 }
                 self.fight.sprite_ready=None;
                 self.world=Some(player.world as u32);self.target=u32::MAX;self.self_id=self_id as u32;
+                if self.world!=Some(20){self.intro.leave_arena();}
                 self.teleport=None;self.dialog=None;self.next_box.clear();self.parity.clear();self.inspection=None;self.training_items=None;self.captions.clear();self.exchange.cancel(s,1);
                 self.entities=Entities::default();
                 self.frames=ActorFrames::default();self.signals.clear();

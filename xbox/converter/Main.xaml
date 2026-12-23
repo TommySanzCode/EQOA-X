@@ -107,7 +107,7 @@
       <TextBlock VerticalAlignment="Center" FontSize="22" FontWeight="Bold" Foreground="White" Margin="22,0,0,0">EQOA-<Run Foreground="#B3DE76">X</Run></TextBlock>
       <Rectangle Width="1" Height="22" Fill="#52635A" Margin="16,0"/>
       <TextBlock VerticalAlignment="Center" Foreground="White" FontSize="17" Text="Disc Converter"/>
-      <TextBlock DockPanel.Dock="Right" Margin="0,0,22,0" VerticalAlignment="Center" Foreground="#CBD5D0" Text="0.15.0"/>
+      <TextBlock DockPanel.Dock="Right" Margin="0,0,22,0" VerticalAlignment="Center" Foreground="#CBD5D0" Text="0.15.1"/>
     </DockPanel>
 
     <Grid Grid.Row="1" Margin="22,24,22,21">

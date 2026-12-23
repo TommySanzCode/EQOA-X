@@ -90,6 +90,39 @@ fn weapons(lib:&Library,ids:&[u32])->io::Result<()>{
     writeln!(to,"}}; }}")?;to.flush()?;
     println!("Weapon endpoint pairs: {count}");Ok(())
 }
+
+// Smooth just the inflated glow, leaving texture seams, authored lighting,
+// skin weights and triangle order intact. The community shell shader groups
+// co-located vertices to .001 and keeps opposite sides of sheets separate.
+fn glow_normals(model: &esf::Model) -> Vec<[i8; 3]> {
+    use std::collections::HashMap;
+    let key = |p: &[f32; 3]| p.map(|v| (v * 1000.).round() as i64);
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+    let unit = |a: [f32; 3]| {
+        let l = dot(a,a).sqrt();
+        if l > 0. && l.is_finite() {a.map(|v| v/l)} else {[0.; 3]}
+    };
+    if model.normal.len()!=model.pos.len(){return vec![];}
+    let normals: Vec<_> = model.normal.iter().copied().map(unit).collect();
+    let mut groups = HashMap::<[i64; 3],Vec<usize>>::new();
+    for (i,p) in model.pos.iter().enumerate(){groups.entry(key(p)).or_default().push(i);}
+    let mut changed=false;
+    let out: Vec<_>=model.pos.iter().enumerate().map(|(i,p)|{
+        let own=normals[i];
+        let mut sum=[0.; 3];
+        for &j in &groups[&key(p)]{
+            if dot(own,normals[j]) > -0.5 {
+                for k in 0..3 {sum[k]+=normals[j][k];}
+            }
+        }
+        let smooth=if dot(sum,sum)>1.0e-8 {unit(sum)} else {own};
+        let packed=smooth.map(|v| (v*127.).round() as i8);
+        changed|=packed!=own.map(|v| (v*127.).round() as i8);
+        packed
+    }).collect();
+    if changed {out} else {Vec::new()}
+}
+
 fn main()->io::Result<()>{
     // Allow a private staging tree with read-only input from the workspace.
     let root=std::env::args_os().nth(1).map(std::path::PathBuf::from)
@@ -119,6 +152,23 @@ fn main()->io::Result<()>{
             for o in world.actors(zone){*placed.entry(o.sprite as u32).or_default()+=1;}
         }
         for m in lib.file(index).models().into_iter().filter(|m|m.ty==esf::types::CSPRITE){
+            models.entry(m.dict_id as u32).or_insert((index,m.node,m.ty));
+        }
+    }
+    // A placed actor can also arrive from the server. Only add the six
+    // reviewed scenery IDs, never CHAR's invisible collision block. The
+    // full Tunaria dictionary has byte-identical records to the referenced
+    // zones (board 80, stockade 67, fir 24, sleigh 22, catapult/globe 108).
+    for id in [0x260eb42fu32,0x580125b6,0xc4be0726,0x0b3ba520,0xe64b8d78,0xf8e6c045] {
+        let r=lib.lookup(id as i32).ok_or_else(||io::Error::other(format!("missing zone model {id:08x}")))?;
+        models.entry(id).or_insert((r.file,r.node,lib.file(r.file).node(r.node).ty));
+    }
+    // The optional community archive is built locally from the same disc.
+    // Keep disc lookup precedence, and load only top-level models.
+    if let Some(path)=std::env::args_os().nth(2){
+        let c=Container::open(fs::read(path)?).map_err(|e|io::Error::other(format!("dungeon art {e:?}")))?;
+        let index=lib.add("DUNGEON-ART.CSF",c);
+        for m in lib.file(index).models(){
             models.entry(m.dict_id as u32).or_insert((index,m.node,m.ty));
         }
     }
@@ -153,7 +203,7 @@ fn main()->io::Result<()>{
                 node.body-12,node.ty,node.size,placed.get(&id).copied().unwrap_or(0))?;
             skipped+=1;continue;
         };
-        let mut m=p.mesh(&model)?;
+        let mut m=p.mesh_with_glow(&model,&glow_normals(&model))?;
         if model.pos.is_empty(){m.low=[0.;3];m.high=[0.;3];}
         let c=lib.file(r.file);
         let node=c.node(r.node);

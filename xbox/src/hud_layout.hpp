@@ -6,6 +6,7 @@ namespace field_hud {
 // Optional FIELD_RULES bits. Older listeners never set these and retain
 // the original Start-on-press behaviour.
 constexpr unsigned map_shortcut=1u<<31,map_locked=1u<<30;
+constexpr unsigned rotation_locked=1u<<28,quick_gems=1u<<27;
 struct StartKey {
     enum Action { idle, waiting, menu, atlas };
     bool pending=false;

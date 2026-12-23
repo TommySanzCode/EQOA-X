@@ -7,6 +7,7 @@ HERE=Path(__file__).resolve().parent
 SRC=HERE.parent/'src'
 def run(SRC,data,*defines):
     opts=['-DTEST_NEAR_LAYERS'] if (SRC/'near_texture_ids.h').is_file() else []
+    if 'RUN_INDICES' in (SRC/'scenery.inc').read_text():opts.append('-DTEST_DRAW_RUNS')
     gcc=Path('C:/msys64/mingw64/bin/gcc.exe')
     env=dict(os.environ,PATH=str(gcc.parent)+';'+os.environ['PATH'])
     with TemporaryDirectory(dir=HERE,prefix='scene-') as tmp:

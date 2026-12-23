@@ -32,7 +32,8 @@ void set(SpriteQuad &q,const float *x,float w,float h,float b,float alpha,unsign
 constexpr int extent=36;
 float height[extent][extent];
 unsigned char liquid[extent][extent];
-float x0,z0;
+float x0,z0,grid_top;
+constexpr unsigned char unchecked=2;
 void heights(){
     using namespace region;
     constexpr unsigned capacity=4096;
@@ -40,7 +41,10 @@ void heights(){
     x0=floorf(center[0])-9;z0=floorf(center[2])-9;
     size_t n=region::select(x0,center[1]-120,z0,x0+18,center[1]+120,z0+18,0,tris,capacity,false);
     if(n>capacity)n=capacity;
-    memset(liquid,0,sizeof liquid);
+    // Keep the original vertical ray for this snapshot. Most of the
+    // 1,296 cells have no drop on the frame when the grid is rebuilt.
+    grid_top=center[1]+125;
+    memset(liquid,unchecked,sizeof liquid);
     for(auto &row:height)for(float &y:row)y=center[1]-5000;
     for(unsigned i=0;i<n;i++){
         auto &t=tris[i];
@@ -60,15 +64,17 @@ void heights(){
             height[r][col]=fmaxf(height[r][col],h);
         }
     }
-    for(int r=0;r<extent;r++)for(int col=0;col<extent;col++){
-        float x=x0+col*.5f,z=z0+r*.5f,top=center[1]+125;
-        eqoa_environment::Ray ray{};
-        if(!eqoa_environment::initialize(ray,{x,top,z},{x,top-250,z},15))continue;
-        auto hit=eqoa_environment::collide(region::world,ray);
-        if(hit.supported&&hit.transition){
-            float h=top-ray.time*250;
-            if(h>height[r][col]){height[r][col]=h;liquid[r][col]=1;}
-        }
+}
+inline void resolve_water(int r,int col){
+    if(liquid[r][col]!=unchecked)return;
+    liquid[r][col]=0;
+    const float x=x0+col*.5f,z=z0+r*.5f,top=grid_top;
+    eqoa_environment::Ray ray{};
+    if(!eqoa_environment::initialize(ray,{x,top,z},{x,top-250,z},15))return;
+    const auto hit=eqoa_environment::collide(region::world,ray);
+    if(hit.supported&&hit.transition){
+        const float h=top-ray.time*250;
+        if(h>height[r][col]){height[r][col]=h;liquid[r][col]=1;}
     }
 }
 float wrap(float v){return v-10*floorf((v+5)*.1f);}
@@ -102,21 +108,24 @@ extern "C" void night_draw(const RwlFrame *v){
         float b=(.7f+.3f*unit())*(shoot<.2f?shoot*5:1-(shoot-.2f)*1.25f);
         float p[]={v->camera_origin[0]+100*(sinf(from)*(1-shoot)+sinf(to)*shoot),
             v->camera_origin[1]+100*(1-shoot),v->camera_origin[2]+100*(cosf(from)*(1-shoot)+cosf(to)*shoot)};
-        set(quads[n++],p,.5f,.5f,fmaxf(0,b),1);
+        set(quads[n++],p,.5f,.5f,fmaxf(0,b)*sky_visibility(p),1);
         if(shoot>=1){shoot=0;timer=10+(next()&15);}
     }else timer-=dt;
     unsigned phase=unsigned(star_phase);star_phase+=dt*15;if(star_phase>=32)star_phase-=32;
     for(unsigned i=0;i<128;i++){
         auto &a=data.stars[i];float p[3];
         for(int k=0;k<3;k++)p[k]=v->camera_origin[k]+a.p[k];
-        set(quads[n++],p,a.size,a.size,data.twinkle[(phase+data.phase[i])&31]*lighting.stars,1);
+        const float visibility=sky_visibility(a.p);
+        if(visibility>0)set(quads[n++],p,a.size,a.size,data.twinkle[(phase+data.phase[i])&31]*lighting.stars*visibility,1);
     }
-    draw_quads(MEDIA_SKY,sky_texture(6),quads,n,0);
+    if(n)draw_quads(MEDIA_SKY,sky_texture(6),quads,n,0);
 }
 extern "C" int weather_sheltered(const float *at,unsigned id){
     if(!wet||world!=id)return 0;
     int col=int((at[0]-x0)*2+.5f),row=int((at[2]-z0)*2+.5f);
-    return unsigned(row)<extent&&unsigned(col)<extent&&!liquid[row][col]&&height[row][col]>at[1]+1.8f;
+    if(unsigned(row)>=extent||unsigned(col)>=extent)return 0;
+    resolve_water(row,col);
+    return !liquid[row][col]&&height[row][col]>at[1]+1.8f;
 }
 extern "C" void weather_draw(const RwlFrame *v,unsigned id){
     float flakes=lighting.snow+lighting.whiteout+lighting.sand;
@@ -155,6 +164,7 @@ extern "C" void weather_draw(const RwlFrame *v,unsigned id){
         }
         int col=int((p[0]-x0)*2+.5f),r=int((p[2]-z0)*2+.5f);
         if(unsigned(r)<extent&&unsigned(col)<extent){
+            resolve_water(r,col);
             float ground=height[r][col];
             if(p[1]<ground){
                 if(i>=snow&&i<n&&ground<center[1]+5&&!splash[i].frame){

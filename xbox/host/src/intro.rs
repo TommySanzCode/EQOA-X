@@ -5,7 +5,32 @@ use super::{Reader,Writer,Session,words,text,TcpStream,io,packet};
 #[derive(Default)]
 pub(super) struct Intro{
     offer:bool,accepted:bool,serial:u32,ticket:Option<[u32;2]>,world:u8,ready:bool,
-    playing:bool,queued:Option<Vec<u8>>,
+    playing:bool,queued:Option<Vec<u8>>,media:LocalMedia,
+}
+// A console without locally verified media never receives the extra event.
+// Keep music separate from camera readiness. The two serials are unrelated.
+#[derive(Default)]
+struct LocalMedia{
+    files:u32,song:bool,sent:bool,offer:bool,ready:bool,seen:u32,ending:u32,
+}
+impl LocalMedia{
+    fn event(&mut self,b:&[u8]){
+        if b==[12,1]{self.offer=true;self.ready=false;return;}
+        if b.first()==Some(&6)&&b.len()>=11&&b[9]==20&&b[10] as usize==b.len()-11{
+            if b[1..5]==[0;4]||b[5..9]==[0;4]{return;}
+            self.song=&b[11..]==b"xmasboss";
+        }
+        if self.ready&&b.len()==10&&b[0]==13&&b[5]==20&&b[6..]==44000u32.to_le_bytes(){
+            let id=u32::from_le_bytes(b[1..5].try_into().unwrap());
+            if id!=0&&id!=self.seen{self.ending=id;self.seen=id;}
+        }
+    }
+    fn message(&mut self)->Option<[u32;2]>{
+        let song=self.files&1!=0&&self.song;
+        if self.sent==song&&self.ending==0{return None;}
+        self.sent=song;
+        Some([song as u32,std::mem::take(&mut self.ending)])
+    }
 }
 fn scene(b:&[u8],serial:u32,world:u8)->Option<Vec<u8>>{
     let mut r=Reader::new(b);
@@ -34,7 +59,17 @@ impl Intro{
             if sub==4{self.ticket=None;self.ready=false;self.playing=false;self.queued=None;}
         }
     }
+    pub fn files(&mut self,value:u32){
+        if (0x58421501..=0x58421503).contains(&value){
+            self.media.files=value&3;
+        }
+    }
+    pub fn leave_arena(&mut self){
+        let offer=self.media.offer;
+        self.media=LocalMedia{offer,..LocalMedia::default()};
+    }
     pub fn event(&mut self,s:&mut Session,b:&[u8]){
+        self.media.event(b);
         if b==[0,1]{self.offer=true;self.accepted=false;return;}
         if !self.accepted||b.len()<9{return}
         let mut r=Reader::new(b);
@@ -61,6 +96,10 @@ impl Intro{
     pub fn flush(&mut self,s:&mut Session,out:&mut TcpStream)->io::Result<()>{
         if self.offer&&!self.accepted{s.send(&[0xc5,0x7e,0,1]);self.accepted=true;}
         if let Some(b)=self.queued.take(){packet(out,202,&b)?;}
+        if self.media.offer&&!self.media.ready&&self.media.files&2!=0{
+            s.send(&[0xc5,0x7e,12,1]);self.media.ready=true;
+        }
+        if let Some(event)=self.media.message(){packet(out,232,&event.map(u32::to_le_bytes).concat())?;}
         Ok(())
     }
 }
@@ -75,4 +114,35 @@ fn intro_checks_time_cuts_and_camera_vectors(){
     for n in 0..data.len(){assert!(scene(&data[..n],1,0).is_none());}
     data[32]=0;data[33]=0;assert!(scene(&data,1,0).is_none());
     data[33]=1;data[8..12].copy_from_slice(&f32::NAN.to_le_bytes());assert!(scene(&data,1,0).is_none());
+}
+
+#[test]
+fn local_media_never_forwards_a_track_name_or_starts_an_unavailable_film(){
+    let mut intro=Intro::default();
+    let cue=[6,1,0,0,0,5,0,0,0,20,8,b'x',b'm',b'a',b's',b'b',b'o',b's',b's'];
+    intro.media.event(&cue);
+    assert_eq!(intro.media.message(),None);
+    intro.files(0x58421507);
+    assert_eq!(intro.media.message(),None);
+    intro.files(0x58421503);
+    assert_eq!(intro.media.message(),Some([1,0]));
+    let mut bad=cue;bad[1]=0;
+    intro.media.event(&bad);assert_eq!(intro.media.message(),None);
+    bad=cue;bad[11]=b'/';
+    intro.media.event(&bad);assert_eq!(intro.media.message(),Some([0,0]));
+    bad=cue;bad[9]=19;intro.media.event(&bad);
+    assert_eq!(intro.media.message(),None);
+    intro.media.event(&cue);assert_eq!(intro.media.message(),Some([1,0]));
+    bad=cue;bad[10]=0;intro.media.event(&bad[..11]);
+    assert_eq!(intro.media.message(),Some([0,0]));
+    let finale=[13,7,0,0,0,20,224,171,0,0];
+    intro.media.event(&[12,1]);intro.media.event(&finale);
+    assert_eq!(intro.media.message(),None);
+    intro.media.ready=true;
+    let mut short=finale;short[6]-=1;intro.media.event(&short);
+    assert_eq!(intro.media.message(),None);
+    intro.media.event(&finale);assert_eq!(intro.media.message(),Some([0,7]));
+    intro.media.event(&finale);assert_eq!(intro.media.message(),None);
+    intro.leave_arena();intro.media.event(&finale);
+    assert_eq!(intro.media.message(),None);
 }

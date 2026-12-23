@@ -35,7 +35,7 @@ def build(dual=False,*,compiler=None):
         (dst/name).parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT/"extracted"/name,dst/name)
     sources = [HERE/"boot_build.py",HERE/"src/launch.h",HERE/"src/song_state.hpp",HERE/"src/audio_bus.hpp",
-               HERE/"src/pad_icons.h"]+dependencies
+               HERE/"src/pad_icons.h",HERE/"src/display_format.h",HERE/"src/native_tv.h"]+dependencies
     sources += sorted(p for p in (HERE/"boot").iterdir() if p.suffix in (".h",".hpp",".py",".inc",".cpp",".c"))
     front = NATIVE/"frontend_iteration9b/xbox"
     sources += [(front/line.split("\t")[1]).resolve() for line in (front/"translation_units.tsv").read_text().splitlines()]

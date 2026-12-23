@@ -33,6 +33,7 @@ typedef struct {
     unsigned pet_rule;
     const BodyStyle *style;
     unsigned cape,cape_color,emissive;
+    float roll;
 } Creature;
 void actors_begin(uint32_t now,const float *eye,const float *combined);
 void actors_submit(const Creature *who);

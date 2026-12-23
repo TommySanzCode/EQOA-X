@@ -21,6 +21,8 @@ program=r"""
 #include "actors.h"
 #include "media.h"
 #include "ui_data.hpp"
+#include "quick_bars.hpp"
+#include "hud_layout.hpp"
 using namespace disc_ui;
 Link s;unsigned packet_time=100;
 constexpr unsigned none=~0u,A=1,B=2,X=4,Y=8,start=16,back=32;
@@ -28,6 +30,7 @@ enum class Page { play,chat,quick_chat,quick_edit,quick_command,dialog,journal,m
 struct {Page page;unsigned cursor,first,which;} l;
 struct {unsigned pressed,held,back_start,tick,target,edit_kind;unsigned last,repeat,repeat_key,rowskip,dialog;
     bool initial,inside,back_pending;
+    quick_bars::State bars; unsigned attack,body_state;
     struct {int pulse(int d,unsigned){return d;}} menu_key;
     struct {unsigned manual;} aim;char entry[128]; Create draft;unsigned race_index,steps[8];} g;
 bool hit(unsigned key){return g.pressed&key;}
@@ -88,7 +91,31 @@ program+=preview[:preview.index('unsigned refresh,')]+'}\n'
 program+=pack[:pack.index('bool send(')]
 program+=pack[pack.index('bool valid()'):pack.index('void edited()')]
 program+=pack[pack.index('void begin()'):pack.index('} grid;')]+'} grid; }\n'
-program+="namespace notes {unsigned roster_id;} namespace creation_ui {\n"+create[create.index("const RosterDetails *saved_details"):create.index("constexpr unsigned raceHelp[]=")]+"}\n"
+program+=r"""
+namespace notes {unsigned roster_id,scope;struct {unsigned who,spell[2][3];} data;}
+unsigned char record[2048];unsigned record_len;
+extern "C" int save_get(const char*,void *p,unsigned n){
+    if(n!=record_len)return 0;
+    memcpy(p,record,n);return 1;
+}
+extern "C" int save_set(const char*,const void *p,unsigned n){
+    assert(n<=sizeof record);record_len=n;memcpy(record,p,n);return 1;
+}
+struct {float walker[3];} view;
+bool duel_enemy(unsigned id){return false;}
+namespace play_time {bool local(const char*){return false;}}
+"""
+program+=field[field.index('const Skill *slot(unsigned which)'):field.index('void attack(){')]
+program+=field[field.index('bool targetable('):field.index('// TargetCentre')]
+program+=life[life.index('unsigned cooldown('):life.index('// Zero-duration')]+life[life.index('bool cast_skill('):life.index('void cooldown_icon(')]
+program+="""
+namespace reports {
+unsigned armed,rotation,last_try;
+bool greeted;
+bool send(unsigned,unsigned,unsigned,unsigned,const char*){return true;}
+"""
+program+=preview[preview.index('bool offered('):preview.index('void reset()')]+preview[preview.index('void tick(bool valid)'):preview.index('void expect(unsigned')]+'}\n'
+program+="namespace creation_ui {\n"+create[create.index("const RosterDetails *saved_details"):create.index("constexpr unsigned raceHelp[]=")]+"}\n"
 program+=(src/'quick_chat.inc').read_text().split('void draw(Canvas')[0]
 program+=r"""
 }
@@ -447,6 +474,43 @@ int main(int argc,char **argv){
     puts("PASS level corrections, 2000-tick cast, stale service, pet and aura masks and preview isolation");
     puts("PASS timer overlap, swing selection, body scale and bounded custom colors");
     puts("PASS temporary RGBA dye slots, trim, release, no saved mutation and stubbed body availability");
+    memset(&s,0,sizeof s);g={};l={};
+    s.retail_caps=s.field_caps=true;s.live_flags=field_hud::quick_gems;
+    notes::scope=17;notes::data.who=33;quick_gems::enter();
+    s.spell_count=1;s.spells[0].slot=0;s.spells[0].id=123;
+    root(Page::quick_edit);menu.draft={};menu.draft.child=none;
+    strcpy(menu.draft.line,"|0");strcpy(menu.draft.label,"Wave");
+    g.pressed=PAD_BLACK;keys();assert(menu.placing&&menu.pick==0);
+    g.pressed=A;keys();assert(menu.placing&&!quick_gems::empty(0));
+    menu.pick=7;keys();assert(!menu.placing&&l.page==Page::play&&g.bars.bar==1&&g.bars.index()==2);
+    tag=0;use_gem(7);assert(tag==QUICK_CHOICE&&number(payload)==2&&number(payload,12)==0);
+    notes::data.who=34;quick_gems::enter();assert(!quick_gems::empty(7));
+    notes::data.who=33;quick_gems::enter();assert(quick_gems::empty(7));
+    s.live_flags=0;tag=0;use_gem(7);assert(!tag&&!quick_gems::empty(7));
+    s.live_flags=field_hud::quick_gems;
+    assert(quick_gems::put(7,menu.draft)&&!quick_gems::empty(7));
+    strcpy(menu.draft.line,"Hi %4");strcpy(s.entities[0].name,"Bob");g.target=47;
+    assert(quick_gems::put(7,menu.draft));tag=0;use_gem(7);assert(tag==CHAT&&length==6&&!memcmp(payload,"Hi Bob",6));
+    s.spells[0].slot=7;++s.skill_seq;tag=0;use_gem(7);assert(!tag);
+    quick_gems::sync();s.spells[0].slot=0;quick_gems::enter();assert(!quick_gems::empty(7));
+    assert(quick_gems::put(7,menu.draft));record[191]^=1;quick_gems::enter();assert(!quick_gems::empty(7));
+    puts("PASS local emotes and chat, host settings, empty slots, character isolation, replacement, corruption");
+    g={};l={};s.max_power=s.power=100;g.tick=2000;g.body_state=2;s.select_nonce=77;
+    s.extras=1u<<23;reports::armed=1;s.player.who.id=10;s.player.who.level=20;g.target=47;
+    auto &foe=s.entities[0];foe.id=47;foe.hp=255;foe.model=42;foe.flags=1u<<16;
+    auto &skill=s.spells[0];skill.cost=10;skill.range=25;skill.level=8;notes::data.spell[0][0]=skill.id;
+    auto quiet=[&](){tag=0;reports::tick(true);assert(tag!=CAST);g.tick+=2000;};
+    quiet();g.attack=1;foe.flags|=128;quiet();foe.flags=1u<<16;
+    foe.role=2;quiet();foe.role=0;foe.pos[0]=26;quiet();foe.pos[0]=0;
+    s.power=9;quiet();s.power=50;g.aim.manual=1;quiet();g.aim.manual=0;
+    s.recast[0]={123,g.tick,900};quiet();s.local_cast.src=10;s.local_cast.duration=1200;s.local_cast.when=g.tick;quiet();
+    s.intro.serial=4;quiet();s.intro.serial=0;g.pressed=Y;quiet();g.pressed=0;
+    reports::tick(true);assert(tag==CAST&&number(payload)==123&&number(payload,4)==77);
+    quiet();s.live_flags=field_hud::rotation_locked;quiet();assert(!reports::armed&&!reports::offered(20));
+    tag=0;assert(cast_skill(skill)&&tag==CAST);
+    s.live_flags=0;reports::armed=1;reports::tick(false);assert(!reports::armed);
+    reports::armed=1;s.dead=1;quiet();assert(!reports::armed);
+    puts("PASS auto-cast opt-in and veto, targets, distance, power, active cast, cooldown, manual input and death");
 }
 """
 with tempfile.TemporaryDirectory() as td:

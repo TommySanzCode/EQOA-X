@@ -6,6 +6,7 @@
 #include "disk.hpp"
 #include "effects.h"
 #include "sound.h"
+#include "audible.hpp"
 #include "sky.h"
 #include <cstring>
 #include <cmath>
@@ -194,7 +195,8 @@ void update_event(Active &a){
     if(!attachment(*a.driver,e.flags,m))return;
     if(e.op==11){
         V p=m.pos();
-        sound_effect(a.serial,e.id,&p.x,e.f[0],e.flags,now==a.start);
+        if(audible::characters.hears(a.driver->owner->src))
+            sound_effect(a.serial,e.id,&p.x,e.f[0],e.flags,now==a.start);
         return;
     }
     if(e.op==9){

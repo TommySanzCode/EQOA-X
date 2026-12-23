@@ -59,7 +59,7 @@ Choose a new output folder and optionally keep the intermediate files in a separ
 python -B xbox/from_iso.py "D:\Games\Frontiers.iso" --output D:\XboxBuild --work D:\EQOAWork
 ```
 
-For a repeat offline build, keep the first working directory and use it as a trusted dependency cache. Cargo's package cache and Pillow must also be available. The build still reads and verifies the ISO again.
+For a repeat offline build, keep the first working directory and use it as a trusted dependency cache. Cargo's package cache, Pillow and NumPy must also be available. The standalone converter includes the image and array libraries. The build still reads and verifies the ISO again.
 
 ```powershell
 python -B xbox/from_iso.py "D:\Games\Frontiers.iso" --offline --cache-root D:\EQOAWork --output D:\XboxBuild2
@@ -74,6 +74,28 @@ python -B xbox/from_iso.py "D:\Games\Frontiers.iso" --offline --cache-root D:\EQ
 - **Compiler failure** is easier to diagnose with `--work`. Check `xbox/build/sdk.log`, `boot.log` and `build.log` inside the retained work folder. Private paths and converted game files may be present. Share only the relevant error text.
 
 For PC hosting instructions see the source README, `xbox/server/BUILD.md` and `xbox/HOSTING.md`.
+
+## Television output
+
+Both Xbox programs request native 640 by 480 for a 4:3 television. The original 448-line game picture is centered at full width. The console and cable choose the supported scan mode. A capture device can still stretch the signal. Set its display aspect to 4:3 if circles look wide. The converter leaves the Xbox dashboard alone.
+
+## Optional controls on compatible community worlds
+
+Hold Back for Quick Chat, then hold a direction to edit a choice. Black opens the ability bar picker. Use Left or Right to switch between the two bars, Up or Down to pick a slot and A to set the shortcut. Assign the same action to the same slot to remove it. Y uses the selected shortcut once. A memorized spell takes its slot back. The shortcut is a separate local copy for that character. Start in the Quick Chat editor still saves the actual menu entry to the server.
+
+Host rules can disable shortcuts and Auto-Cast. A rotation uses up to three chosen abilities and needs an explicit attack on a creature. It starts off every visit. The Xbox never chooses your next enemy.
+
+In Xbox options, open Colors, then Map, to enable nearby service markers. The map can show mixed spell vendors and filter class-specific shops. Quest data follows host settings. In Sound Options, X opens the optional disc music player. The regular game music remains the default.
+
+## Optional community arena media
+
+Icetomb is a community addition. Nothing extra is needed for the standard disc worlds. If you already have the supported community music cache, run this from the source root using Python 3.12. Film conversion also needs Pillow with DDS DXT1 support, tested with version 11.3.0. Choose a new output folder.
+
+```powershell
+python -B xbox/tools/arena_media.py "D:\Community\music" "D:\XboxExtras"
+```
+
+The tool checks the size and SHA-256 of `xmasboss.bgm` and `icetomb-end-v3.bgm` when present. Copy just the resulting `ice.bgm` or `ice.fmv` files from the staged `data` folder into your existing game's `data` folder. Keep all converted disc files. These additions require a compatible host. They are optional, stay on your own hardware and can be omitted independently. Playback has been checked with synthetic media. The community originals still need a hardware check.
 
 ## Windows applications
 

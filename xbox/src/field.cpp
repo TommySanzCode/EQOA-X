@@ -5,6 +5,8 @@
 #include "secure.h"
 #include "actors.h"
 #include "sound.h"
+#include "audible.hpp"
+#include "disc_music.hpp"
 #include "sky.h"
 #include "effects.h"
 #include "spells.h"
@@ -12,6 +14,7 @@
 #include "atlas.h"
 #include "camera_visibility.hpp"
 #include "player_pose.hpp"
+#include "npc_ground.hpp"
 #include "field_target.hpp"
 #include "combat_view.hpp"
 #include "hud_layout.hpp"
@@ -23,6 +26,7 @@
 #include "gear_levels.hpp"
 #include "start_data.hpp"
 #include "frame_history.hpp"
+#include "view_budget.hpp"
 #include <cstring>
 #include <cstdio>
 void lobby_start(unsigned title_frames);
@@ -260,6 +264,7 @@ bool project(const float *p,float &x,float &y);
 void reset_social();
 void guide_reset();
 void arrival_hint();
+namespace quick_gems {void enter();}
 void reset_combat_display();
 void enter(){
     pending_skill={};
@@ -272,7 +277,7 @@ void enter(){
         error("Unable to load the world at your character's location.");return;
     }
     reset_combat_display();notes::enter();
-    if(!s.warp)character_options::enter();
+    if(!s.warp){character_options::enter();quick_gems::enter();}
     g.entered=g.tick;g.position=s.position_seq;g.attack=0;g.target=none;
     g.hud={};g.hud.stamp=g.tick;s.target_info=false;s.target_title[0]=0;
     g.following=none;g.autorun=false;
@@ -537,6 +542,7 @@ const Skill *slot(unsigned which){
     for(unsigned i=0;i<s.spell_count;i++)if(s.spells[i].slot==(int)which)return &s.spells[i];
     return nullptr;
 }
+#include "quick_gems.inc"
 void attack(){
     // VIWndGame -> ToggleAutoAttack acts only on an explicit selection.
     if(g.target==none)return;
@@ -614,7 +620,7 @@ void guide_player(RwlPad &pad){
     if(!(mode&WALK_AUTORUN))g.autorun=false;
     walker_speed(s.player.speed*(g.following!=none?1.05f:1));
 }
-namespace quick_chat {bool trigger();void edited();}
+namespace quick_chat {bool trigger();void edited();void use_gem(unsigned i);}
 namespace start_entries {void begin();}
 #include "reports.inc"
 #include "instance.inc"
@@ -688,6 +694,7 @@ void controls(){
         }
         auto *a=quick[g.bars.index()];
         if(a)cast_skill(*a);
+        else if(g.bars.index()<5)quick_chat::use_gem(g.bars.bar*5+g.bars.index());
         // Empty action slots only light the list, as in VIWndHUDMenu.
     }
 }
@@ -901,6 +908,7 @@ void modal(RwlPad pad){
     }
     case Page::connection:
         if(hit(PAD_WHITE))performance.show_fps=!performance.show_fps;
+        else if(hit(PAD_BLACK))performance.range.toggle();
         else if(hit(X))save_report();
         else if(hit(Y)&&s.retail_caps)reports::open(0);
         else if(hit(A))push(Page::camp);
@@ -1046,7 +1054,7 @@ const Appearance *details(unsigned id){
 void draw_scene(){
     draw_background(&view,1);
     scene_phase(3);
-    media_render(view.camera_origin,view.combined,fminf(view.far_value,lighting.far_z));
+    media_render(view.camera_origin,view.combined,performance.range.native);
     media_flora(view.camera_origin,view.combined);
     scene_phase(4);
     {
@@ -1103,6 +1111,7 @@ void draw_scene(){
         if(e.role<2&&s.signals.count)warnings::dress(a,lit);
         a.gait=e.gait;a.heading=e.heading;a.pitch=e.pitch;
         memcpy(a.equipped,e.gear,sizeof e.gear);memcpy(a.pos,e.pos,sizeof a.pos);
+        ground_creature(a,e,j,view.camera_origin);
         if(e.status&1)actors_pose(&a);else animate(a);
     }
     media_render_water();
@@ -1329,12 +1338,16 @@ extern "C" void game_loop(RwlPad pad,unsigned now){
     server_tick(now);focus.sync();other.sync();peer.sync();
     if(s.dead||s.position_seq!=g.position)shop_order::ticket={};
     receive();
+    instance::media(controller&&!disconnected);
+    if(instance::film){
+        pad={};g.held=g.pressed=0;g.start_key={};g.aim={};g.following=none;g.autorun=false;
+    }
     play_time::poll();
     if(g.inside)settings_sync();
     if(g.inside&&life==s.life&&gains!=s.level_gains){
-        sound_ui(16); // VIClient case 0x0020, strict level increases only.
-        char line[64];snprintf(line,sizeof line,"You have reached level %u!",unsigned(s.player.who.level));
-        hint(line);
+        // VIClient 0x0020 plays the chime. The world posts one line per
+        // gained level to chat, including when a reward grants several.
+        sound_ui(16);
     }
     scene_phase(0);
     if(g.inside){
@@ -1360,7 +1373,8 @@ extern "C" void game_loop(RwlPad pad,unsigned now){
         if(l.page!=Page::play||!pad.valid||g.initial||s.dead||g.aim.manual)g.browse={};
         if(!(g.held&A)||!pad.valid||s.dead)g.inspect_id=none;
         if(l.page!=Page::play||g.aim.manual||s.dead||!pad.valid)g.back_pending=false;
-        reports::tick(pad.valid);
+        quick_gems::sync();
+        reports::tick(pad.valid&&!instance::film);
         if(!s.dead){
             if(l.page==Page::play)controls();else modal(pad);
         }else if(l.page==Page::dialog||squad::active())modal(pad);
@@ -1418,10 +1432,34 @@ extern "C" void game_loop(RwlPad pad,unsigned now){
     bool sample=settings_music_preview();
     bool combat_music=l.page==Page::options?sample&&prefs.battle_music:
         (own&&own->in_combat&&find(s.player.who.id)&&g.options.battle_music);
+    if(!g.inside&&l.page!=Page::load)disc_music::player={};
     sound_frame(track,music?music->audio.looping:1,combat_music,now);
     unsigned clear=0xff000000;
+    if(draw&&instance::film){
+        // Keep world packets, the walker and the underlying mixer advancing.
+        // No 3D work, extra framebuffer or background file reader is needed.
+        sound_pump();
+        video_begin(nullptr,now,clear);
+        unsigned stride=0;auto *picture=video_overlay(&stride,nullptr);
+        sound_film_draw(picture,stride);
+        Canvas film{picture,stride,nullptr};
+        film.prompt(429,"Start  Skip",gold);
+        video_end();performance.present(false);return;
+    }
     if(draw||preview)clear=sky_prepare(&view,preview?6:s.player.world,now,
         preview?8.f:s.time_seq?s.hour:12.f,preview?0:s.weather,preview?nullptr:&s.climate);
+    if(draw){
+        auto &range=performance.range;
+        if(!range.entered){
+            const float end=fminf(view.far_value,lighting.far_z);
+            const unsigned cost=range.fixed||lighting.submerged?0:media_entry_cost(view.camera_origin,view.combined,end);
+            range.prime(cost,end);
+        }
+        lighting.clip_z=range.apply(view.far_value,lighting.near_z,lighting.far_z,lighting.submerged!=0);
+        lighting.haze=range.haze();
+        if(lighting.haze>0)media_horizon(view.camera_origin,range.native);
+    }
+    audible::characters.choose(s.entities,draw?s.entity_count:0,s.player.who.id,view.camera_origin);
     sound_listener(view.camera_origin,view.camera_direction,draw,now);
     scene_phase(2);
     video_begin(draw||preview?&view:nullptr,now,clear);
@@ -1462,7 +1500,7 @@ extern "C" void game_loop(RwlPad pad,unsigned now){
             if(instance::playing())instance::draw(c);
             else if(l.page==Page::play){
                 hud(c);guide_hud(c);reports::hud(c);
-                if(draw&&performance.show_fps)performance.meter.draw(c);
+                if(draw&&performance.show_fps)performance.meter.draw(c,performance.range.fixed,unsigned(performance.range.shown));
             }
             else if(quick_chat::active())field_display::draw(c,true);
             else if(l.page==Page::mailbox||l.page==Page::buddy_request||l.page==Page::guild_invite||l.page==Page::invite){

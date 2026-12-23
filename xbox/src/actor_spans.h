@@ -68,7 +68,7 @@ static const ActorSpan *actor_spans(const Draw *d){
         a->span[i]=(ActorSpan){0};
         if(!p->indices||(p->lod!=255&&p->lod!=d->lod))continue;
         if(p->indices%3||p->first>m->indices||p->indices>m->indices-p->first)return NULL;
-        if(!group||memcmp(s[group-1].uv,p->uv,24)||memcmp(s[group-1].scroll,p->scroll,8)){
+        if(!group||!same_mapping(s+group-1,p)){
             if(track)next=actor_runs(a,group,marks,next);
             group=i+1;
             a->span[i].lo=65535;

@@ -1,3 +1,4 @@
+#include "clip_sides.h"
 // Keep rigid geometry in the exact 32-byte GPU layout. The packed light
 // inputs follow the vertex block. Two eight-bit channels have a sum <=510
 // and a product <=65025, so their integer inputs survive without rounding.
@@ -33,7 +34,7 @@ typedef struct {
     Place origin;
     float lo[3],hi[3];
     unsigned count,geometry_offset;
-    unsigned lit,scrolling,base_layers;
+    unsigned lit,scrolling,base_layers,boxes;
     float ambient[3],sun[3],direction[3];
     unsigned char data[];
 } FixedObject;
@@ -50,9 +51,6 @@ static unsigned fixed_capacity;
 // A new object can reach those indices long before the next wrap.
 static unsigned fixed_pending=~0u;
 static unsigned scenery_memory_kib(void){return fixed_data?fixed_capacity/1024:0;}
-static int same_mapping(const Surface *a,const Surface *b){
-    return !memcmp(a->uv,b->uv,24)&&!memcmp(a->scroll,b->scroll,8);
-}
 static void clear_scenery(void){
     video_world_done();
     memset(fixed_records,0,sizeof fixed_records);
@@ -61,6 +59,18 @@ static void clear_scenery(void){
 static int fixed_valid(FixedRecord r){
     return r.generation&&(r.generation==fixed_generation||
         (r.generation+1==fixed_generation&&r.start>=fixed_cursor));
+}
+// The converter emits the original triangle order. A single material
+// can span a whole room, so also bound consecutive runs of 32 triangles.
+// Each run retains the exact interval of referenced compact vertices.
+// The 262144-index and 1024-pass limits below bound the scratch array.
+enum { RUN_INDICES=96, MAX_RUNS=1024+262144/RUN_INDICES };
+typedef struct {
+    PassBox box;
+    uint16_t first,end;
+} DrawRun;
+static inline unsigned run_count(unsigned indices){
+    return (indices+RUN_INDICES-1)/RUN_INDICES;
 }
 static FixedObject *prepare_scenery(const Draw *d,const float matrix[16]){
     const Place *o=d->place;
@@ -120,7 +130,7 @@ static FixedObject *prepare_scenery(const Draw *d,const float matrix[16]){
     static uint16_t compact[8192];
     if(m->passes>1024)return NULL;
     memset(compact,0,sizeof(uint16_t)*m->vertices);
-    unsigned nv=0,ni=0,group=0;
+    unsigned nv=0,ni=0,group=0,boxes=0;
     for(unsigned j=0;j<m->passes;j++){
         const Surface *s=mats+j;
         if(s->first>m->indices||s->indices>m->indices-s->first||s->indices%3||
@@ -128,6 +138,7 @@ static FixedObject *prepare_scenery(const Draw *d,const float matrix[16]){
         if(!j||!same_mapping(s,s-1))group++;
         ni+=s->indices;
         if(ni>262144)return NULL;
+        boxes+=run_count(s->indices);
         for(unsigned k=s->first;k<s->first+s->indices;k++){
             unsigned id=ix[k];
             if(id>=m->vertices)return NULL;
@@ -135,7 +146,10 @@ static FixedObject *prepare_scenery(const Draw *d,const float matrix[16]){
         }
     }
     if(!nv||nv>vertex_limit-stream_first(sizeof(LitVertex)))return NULL;
-    unsigned n=(sizeof(FixedObject)+nv*(sizeof(LitVertex)+sizeof(FixedLight))+m->passes*sizeof(unsigned)+ni*2+15u)&~15u;
+    if(nv<96||boxes<2)boxes=0;
+    if(boxes>MAX_RUNS)return NULL;
+    unsigned n=(sizeof(FixedObject)+nv*(sizeof(LitVertex)+sizeof(FixedLight))+m->passes*sizeof(unsigned)+
+                boxes*sizeof(DrawRun)+ni*2+15u)&~15u;
     if(n>fixed_capacity)return NULL;
     if(fixed_cursor+n>fixed_capacity){
         video_world_done();
@@ -152,7 +166,9 @@ static FixedObject *prepare_scenery(const Draw *d,const float matrix[16]){
     LitVertex *stream=(LitVertex*)obj->data;
     FixedLight *inputs=(FixedLight*)(stream+nv);
     unsigned *limits=(unsigned*)(inputs+nv);
-    uint16_t *indices=(uint16_t*)(limits+m->passes);
+    obj->boxes=boxes;
+    DrawRun *bounds=(DrawRun*)(limits+m->passes);
+    uint16_t *indices=(uint16_t*)(bounds+boxes);
     unsigned char white_light[]={0,0,0,255};
     const unsigned char *instance=o->kind?o->color:white_light;
     static RawLightIndex recent[512];
@@ -202,8 +218,28 @@ static FixedObject *prepare_scenery(const Draw *d,const float matrix[16]){
                 if(!animated){a->uv[0]+=uv[4];a->uv[1]+=uv[5];}
                 compact[id]=++next;
             }
+            // Use the final referenced position. Consecutive materials
+            // can share vertices with different index ranges.
+            if(boxes){
+                unsigned at=k-s->first,index=compact[id]-1;
+                DrawRun *run=bounds+at/RUN_INDICES;
+                const float *pos=stream[index].pos;
+                if(at%RUN_INDICES==0){
+                    run->first=(uint16_t)index;run->end=(uint16_t)(index+1);
+                    __builtin_memcpy(run->box.low,pos,12);
+                    __builtin_memcpy(run->box.high,pos,12);
+                }else{
+                    if(index<run->first)run->first=(uint16_t)index;
+                    if(index>=run->end)run->end=(uint16_t)(index+1);
+                    for(unsigned a=0;a<3;a++){
+                        if(pos[a]<run->box.low[a])run->box.low[a]=pos[a];
+                        if(pos[a]>run->box.high[a])run->box.high[a]=pos[a];
+                    }
+                }
+            }
             *indices++=compact[id]-1;
         }
+        if(boxes)bounds+=run_count(s->indices);
         limits[j]=next;
     }
     return obj;
@@ -237,6 +273,69 @@ static void draw_short_indices(const uint16_t *ix,unsigned count,unsigned start)
     draw_segment(ix,count,start,0,0);
 }
 #include "scenery_groups.inc"
+static inline Vertex scenery_vertex(const LitVertex *v,const FixedLight *source,
+                                    const SceneLight *const *nearby,unsigned num,const float *scroll){
+    const float *n=source->normal;
+    Vertex out;
+    __builtin_memcpy(out.pos,v->pos,12);__builtin_memcpy(out.normal,v->light,12);
+    for(int k=0;k<2;k++)out.texcoord[k]=v->uv[k]+scroll[k];
+    out.normal[3]=1;
+    for(unsigned k=0;k<num;k++){
+        const SceneLight *a=nearby[k];
+        float x=a->pos[0]-v->pos[0],y=a->pos[1]-v->pos[1],z=a->pos[2]-v->pos[2];
+        float dot=x*n[0]+y*n[1]+z*n[2];
+        if(dot<=0)continue;
+        float dist=x*x+y*y+z*z;
+        if(dist*a->inverse*a->inverse>=1||dist<=0)continue;
+        float power=dot*source->inv*(1/shade_root(dist)-a->inverse);
+        for(int i=0;i<3;i++)out.normal[i]+=a->color[i]*power;
+    }
+    return out;
+}
+static inline void scenery_scroll(const Surface *s,float *scroll){
+    scroll[0]=scroll[1]=0;
+    if(s->scroll[0]!=0||s->scroll[1]!=0){
+        scroll_phase(s->scroll,ticks,scroll,scroll+1);
+        scroll[0]+=s->uv[4];scroll[1]+=s->uv[5];
+    }
+}
+// A room around the camera can stretch far behind it. Delay copying
+// vertices and applying point lights until a surviving triangle first
+// uses that vertex. Keep vertices behind the eye for edge intersections.
+// Prepared indices only span passes with identical UV and scroll inputs.
+static void clip_scenery(const Draw *d,const uint16_t *ix,unsigned nused,unsigned mask,unsigned steps,
+                         uint8_t *codes,const LitVertex *stream,const FixedLight *inputs,
+                         const SceneLight *const *nearby,unsigned num){
+    unsigned built=0;
+    memset(remap,0,nused*sizeof *remap);
+    for(unsigned i=0;i<d->mesh->passes;i++){
+        Surface selected;
+        const Surface *s=near_texture_pass(surfaces(d->mesh)+i,i,mask,steps,&selected);
+        if(skip_pass(d,i)){ix+=s->indices;continue;}
+        unsigned n=0;
+        int bound_material=0,single_batch=1;
+        float scroll[2];
+        scenery_scroll(surfaces(d->mesh)+i,scroll);
+        for(unsigned j=0;j<s->indices;j+=3,ix+=3){
+            unsigned t[3]={ix[0],ix[1],ix[2]};
+            // Bits 0..5 represent side, near and far planes. Bit 6
+            // marks a complete CPU vertex, independent of GPU ring wraps.
+            if(codes[t[0]]&codes[t[1]]&codes[t[2]]&63)continue;
+            for(unsigned q=0;q<3;q++){
+                const unsigned v=t[q];
+                if(codes[v]&64)continue;
+                codes[v]|=64;
+                ++built;
+                model[v]=scenery_vertex(stream+v,inputs+v,nearby,num,scroll);
+            }
+            if(!bound_material){material(MEDIA_WORLD,s,d->place,d->tint,NULL);bound_material=1;}
+            n=clip_triangle(t,n,nused,&single_batch);
+        }
+        submit(n);
+    }
+    scene_stats[16]+=built;
+}
+
 static int draw_scenery(const Draw *d,const float matrix[16]){
     PROFILE_BEGIN(t_cache);
     FixedObject *obj=prepare_scenery(d,matrix);
@@ -259,6 +358,25 @@ static int draw_scenery(const Draw *d,const float matrix[16]){
         if(!inside)return 1;
         clip=inside!=obj->count;
     }
+    const FixedLight *inputs=(const FixedLight*)(stream+obj->count);
+    const unsigned *limits=(const unsigned*)(inputs+obj->count);
+    const DrawRun *bounds=(const DrawRun*)(limits+d->mesh->passes);
+    const uint16_t *ix=(const uint16_t*)(bounds+obj->boxes);
+    static unsigned char keep[MAX_RUNS];
+    unsigned first=0,end=obj->count;
+    if(!clip&&schedule.enabled&&obj->boxes){
+        first=obj->count;end=0;
+        for(unsigned k=0;k<obj->boxes;k++){
+            const DrawRun *run=bounds+k;
+            keep[k]=!run_outside(&schedule.sides,&run->box,m_view,lighting.clip_z);
+            if(!keep[k])continue;
+            if(first>run->first)first=run->first;
+            if(end<run->end)end=run->end;
+        }
+        if(first>=end)return 1;
+        // Retain the unchanged full-page shortcut for small cuts.
+        if(obj->count-end+first<64){first=0;end=obj->count;}
+    }
     const SceneLight *nearby[8];
     unsigned num=0;
     for(int j=0;j<lighting.lights;j++){
@@ -270,14 +388,14 @@ static int draw_scenery(const Draw *d,const float matrix[16]){
         }
         if(dist*light->inverse*light->inverse<1)nearby[num++]=light;
     }
-    if(!clip&&gpu_next+obj->count>vertex_limit)wait_and_wrap();
-    unsigned start=gpu_next;
+    if(!clip&&gpu_next+end-first>vertex_limit)wait_and_wrap();
+    // All surviving indices are at least first. draw_segment carries
+    // this unsigned displacement through both halves of a packed pair.
+    unsigned start=gpu_next-first;
     PROFILE_BEGIN(t_light);
     if(num)PROFILE_ADD(LOCAL,obj->count);
     else PROFILE_ADD(STATIC,obj->count);
-    scene_stats[16]+=obj->count;
-    const FixedLight *inputs=(const FixedLight*)(stream+obj->count);
-    const unsigned *limits=(const unsigned*)(inputs+obj->count);
+    if(!clip)scene_stats[16]+=end-first;
     // Only the global illumination is reusable. Fog and material colour
     // stay in the shader. Never bake a moving light into this block.
     if(!obj->lit||memcmp(obj->ambient,lighting.ambient,12)||
@@ -299,49 +417,25 @@ static int draw_scenery(const Draw *d,const float matrix[16]){
         }
         obj->lit=placed_lit_version();
     }
-    if(!num&&!obj->scrolling){
-        if(clip){
-            for(unsigned j=0;j<obj->count;++j){
-                __builtin_memcpy(&model[j],stream+j,24);
-                model[j].normal[3]=1;
-                __builtin_memcpy(model[j].texcoord,stream[j].uv,8);
-            }
-        }else start=upload_fixed_vertices(stream,obj->count,obj->lit);
-    }else{
-        unsigned j=0;
-        for(unsigned pass=0;pass<d->mesh->passes;pass++){
-            const Surface *s=surfaces(d->mesh)+pass;
-            float scroll[2]={0};
-            if(s->scroll[0]!=0||s->scroll[1]!=0){
-                scroll_phase(s->scroll,ticks,scroll,scroll+1);
-                scroll[0]+=s->uv[4];scroll[1]+=s->uv[5];
-            }
-            for(;j<limits[pass];j++){
-                const LitVertex *v=stream+j;
-                const FixedLight *source=inputs+j;
-                const float *n=source->normal;
-                Vertex out;
-                __builtin_memcpy(out.pos,v->pos,12);__builtin_memcpy(out.normal,v->light,12);
-                for(int k=0;k<2;k++)out.texcoord[k]=v->uv[k]+scroll[k];
-                out.normal[3]=1;
-                for(unsigned k=0;k<num;k++){
-                    const SceneLight *a=nearby[k];
-                    float x=a->pos[0]-v->pos[0],y=a->pos[1]-v->pos[1],z=a->pos[2]-v->pos[2];
-                    float dot=x*n[0]+y*n[1]+z*n[2];
-                    if(dot<=0)continue;
-                    float dist=x*x+y*y+z*z;
-                    if(dist*a->inverse*a->inverse>=1||dist<=0)continue;
-                    float power=dot*source->inv*(1/shade_root(dist)-a->inverse);
-                    for(int i=0;i<3;i++)out.normal[i]+=a->color[i]*power;
+    if(!clip){
+        if(!num&&!obj->scrolling){
+            if(!first&&end==obj->count)start=upload_fixed_vertices(stream,obj->count,obj->lit);
+            else upload_scenery(stream+first,end-first); // Partial uploads have no page tag.
+        }else{
+            unsigned j=first;
+            for(unsigned pass=0;pass<d->mesh->passes&&j<end;pass++){
+                float scroll[2];
+                scenery_scroll(surfaces(d->mesh)+pass,scroll);
+                for(;j<limits[pass]&&j<end;j++){
+                    Vertex out=scenery_vertex(stream+j,inputs+j,nearby,num,scroll);
+                    emit(&out);
                 }
-                if(clip)model[j]=out;else emit(&out);
             }
         }
     }
     // The queued path fences all vertex uploads once in video_world_done
     // before its first index. Clipped batches fence inside submit().
     if(!clip&&!schedule.enabled)__asm__ __volatile__("sfence" ::: "memory");
-    const uint16_t *ix=(const uint16_t*)(limits+d->mesh->passes);
     PROFILE_END(LIGHT_MS,t_light);
     PROFILE_BEGIN(t_draw);
     unsigned steps=0;
@@ -349,17 +443,48 @@ static int draw_scenery(const Draw *d,const float matrix[16]){
         for(unsigned k=0;k<3;k++)support[k]=m_view[4*k+2]>=0?obj->hi[k]:obj->lo[k];
         steps=near_texture_steps(camera_depth(support));
     }
-    if(clip){video_world_done();clip_scenery(d,ix,obj->count,obj->base_layers,steps);}
+    if(clip){
+        static uint8_t codes[POSE_CACHE];
+        for(unsigned j=0;j<obj->count;++j){
+            unsigned sides=schedule.enabled?clip_sides(&schedule.sides,stream[j].pos):0;
+            if(schedule.enabled&&lighting.clip_z>0&&depths[j]>lighting.clip_z+2.f)sides|=32;
+            codes[j]=(uint8_t)(sides|(depths[j]<near_plane?16:0));
+        }
+        video_world_done();
+        clip_scenery(d,ix,obj->count,obj->base_layers,steps,codes,stream,inputs,nearby,num);
+    }
     else if(schedule.enabled){
         TileRange box=projected_range(schedule.projection,obj->lo,obj->hi);
+        unsigned at=0;
         for(unsigned i=0;i<d->mesh->passes;i++){
             Surface selected;
             const Surface *s=near_texture_pass(surfaces(d->mesh)+i,i,obj->base_layers,steps,&selected);
-            if(skip_pass(d,i)){ix+=s->indices;continue;}
-            if(!s->indices)continue;
-            queue_world(s,ix,start,d->tint,box);
-            ix+=s->indices;
-            scene_stats[13]+=s->indices/3;
+            unsigned n=s->indices,runs=run_count(n);
+            if(!n)continue;
+            if(!skip_pass(d,i)){
+                if(!obj->boxes){
+                    queue_world(s,ix,start,d->tint,box);
+                    scene_stats[13]+=n/3;
+                }else{
+                    // Coalesce consecutive runs. Neither the original
+                    // winding nor the order of material layers changes.
+                    for(unsigned r=0;r<runs;){
+                        if(!keep[at+r]){++r;continue;}
+                        const unsigned offset=r*RUN_INDICES;
+                        do{++r;}while(r<runs&&keep[at+r]);
+                        const unsigned count=(r<runs?r*RUN_INDICES:n)-offset;
+                        if(count==n)queue_world(s,ix,start,d->tint,box);
+                        else{
+                            Surface span=*s;
+                            span.indices=count;
+                            queue_world(&span,ix+offset,start,d->tint,box);
+                        }
+                        scene_stats[13]+=count/3;
+                    }
+                }
+            }
+            ix+=n;
+            at+=runs;
         }
     }else for(unsigned i=0;i<d->mesh->passes;i++){
         const Surface *s=surfaces(d->mesh)+i;

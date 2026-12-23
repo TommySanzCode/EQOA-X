@@ -7,7 +7,7 @@
  * mapping, the field guide and the HUD are Xbox-specific.
  * Original notices for the sample are retained in xbox_viewer/provenance.json.
  */
-#include <hal/video.h>
+#include "native_tv.h"
 #include <hal/xbox.h>
 #include <hal/debug.h>
 #include <pbkit/pbkit.h>
@@ -34,6 +34,8 @@ typedef struct Vertex {float pos[3],normal[4],texcoord[2];} Vertex;
 #include "stream_layout.h"
 #include "near_clip.h"
 #include "uv_scroll.h"
+#include "sprite_bounds.h"
+static SpriteBounds sprite_bounds;
 #define MASK(mask, val) (((val) << (ffs(mask)-1)) & (mask))
 #define MAXRAM 0x03FFAFFF
 #define VB_SIZE 65536
@@ -205,14 +207,15 @@ static void *video_buffer(unsigned bytes){
 int video_open(void){
     for(int k=-128;k<256;k++)shade_ratio[k+128]=k/127.f;
     boot_step(4);
-    XVideoSetMode(640,480,32,REFRESH_DEFAULT);
+    if(!eqoax_open_tv())return 0;
     boot_step(5);
     pb_set_color_format(NV097_SET_SURFACE_FORMAT_COLOR_LE_A8R8G8B8,false);
     pb_size(FIELD_DMA_BYTES);
     if(pb_init())return 0;
     boot_step(6);
     pb_show_front_screen();
-    if(pb_back_buffer_width()!=640||pb_back_buffer_height()!=480)return 0;
+    if(pb_back_buffer_width()!=EQOAX_TV_WIDTH||pb_back_buffer_height()!=EQOAX_TV_HEIGHT||
+       pb_back_buffer_pitch()!=EQOAX_TV_WIDTH*4u)return 0;
     init_shader();
     boot_step(7);
     for(vertex_limit=VB_SIZE;vertex_limit>=8192;vertex_limit/=2){
@@ -241,8 +244,8 @@ int video_open(void){
     if(free_kib()>=14336)spill_vertices=video_buffer(bank_bytes);
     boot_step(9);
     matrix_identity(m_model);
-    matrix_viewport(m_viewport,640,448);
-    m_viewport[13]=240;
+    matrix_viewport(m_viewport,EQOAX_TV_WIDTH,EQOAX_FIELD_LINES);
+    m_viewport[13]=EQOAX_TV_HEIGHT/2;
     return 1;
 }
 void video_flush_textures(unsigned kind){
@@ -323,12 +326,13 @@ void video_begin(const RwlFrame *frame,unsigned now,unsigned clear){
         matrix_viewport(m_viewport,262,348);
         m_viewport[12]=489;m_viewport[13]=238;
     }else{
-        matrix_viewport(m_viewport,640,448);
-        m_viewport[13]=240;
+        matrix_viewport(m_viewport,EQOAX_TV_WIDTH,EQOAX_FIELD_LINES);
+        m_viewport[13]=EQOAX_TV_HEIGHT/2;
     }
     near_plane=frame->near_value;
     memcpy(m_view,frame->view,64);
     matrix_multiply(m_proj,frame->projection,m_viewport);
+    sprite_bounds=sprite_limits(m_view,frame->projection,frame->portrait);
     uint32_t *p;
     #include "gpu_setup.inc"
 }
@@ -576,9 +580,9 @@ static inline Axes pose_axes(Axes v,const float *m){
 static inline void transform(Vertex *v,const float *m){
     pose_store(v,pose_axes(pose_xyz(v->pos),m)+pose_row(m+12),pose_axes(pose_xyz(v->normal),m));
 }
-static void vertex_pose(Vertex *v,const PackedVertex *src,const Draw *call){
+static void skin_normal(Vertex *v,const PackedVertex *src,const Draw *call,const int8_t *n){
     Axes pos=pose_xyz(src->p);
-    Axes normal={shade_ratio[128+src->n[0]],shade_ratio[128+src->n[1]],shade_ratio[128+src->n[2]],0.f};
+    Axes normal={shade_ratio[128+n[0]],shade_ratio[128+n[1]],shade_ratio[128+n[2]],0.f};
     if(call->pose&&call->mesh->skinned){
         const unsigned char *bones=(const unsigned char*)(src+1);
         const unsigned char *weight=bones+4;
@@ -615,6 +619,9 @@ static void vertex_pose(Vertex *v,const PackedVertex *src,const Draw *call){
     }
     pose_store(v,pos,normal);
 }
+static inline void vertex_pose(Vertex *v,const PackedVertex *src,const Draw *call){
+    skin_normal(v,src,call,src->n);
+}
 #include "posed_vertices.h"
 // Reuse the normal's three floats for irradiance after skinning. Camera
 // clipping then interpolates illumination exactly as it does position and UV.
@@ -623,6 +630,7 @@ static void vertex_light(Vertex *v,const PackedVertex *src,const Draw *call){
     if(call->kind==MEDIA_SKY){
         if(sky_gradient&&call->place->slot<2)sky_vertex_tint(src->p,n);
         else n[0]=n[1]=n[2]=1;
+        if(lighting.haze>0)v->normal[3]=sky_visibility(v->pos);
         return;
     }
     // Terrain has no instance lighting. Placed scenery stores additive RGB
@@ -850,7 +858,9 @@ void draw_model(const Draw *call){
     video_ground_done();
     // The disc plants include both windings. Cull the back of each pair.
     drawing_mesh=call->kind==MEDIA_WORLD||call->kind==MEDIA_ACTOR||call->kind==MEDIA_FLORA;
-    vertex_stride(sizeof(LitVertex));
+    // A shortened horizon needs the fourth colour component only on
+    // sky meshes. The first world draw switches back to packed vertices.
+    vertex_stride(call->kind==MEDIA_SKY&&lighting.haze>0?sizeof(Vertex):sizeof(LitVertex));
     vertex_page();
     scene_stats[call->kind==MEDIA_ACTOR?14:15]++;
     const Mesh *m=call->mesh;
@@ -867,9 +877,15 @@ void draw_model(const Draw *call){
     if(call->kind==MEDIA_WORLD&&!sheet&&draw_scenery(call,NULL))return;
     video_world_done();
     const float scale=o->scale>0?o->scale:1;
-    float c=cosf(o->yaw)*scale,s=sinf(o->yaw)*scale;
-    float a=call->pitch?sinf(call->pitch):0,b=call->pitch?cosf(call->pitch):1;
-    const float place[16]={c,0,-s,0, a*s,b*scale,a*c,0, b*s,-a*scale,b*c,0, o->pos[0],o->pos[1],o->pos[2],1};
+    const float *place=call->basis;
+    float storage[16];
+    if(!place){
+        float c=cosf(o->yaw)*scale,s=sinf(o->yaw)*scale;
+        float a=call->pitch?sinf(call->pitch):0,b=call->pitch?cosf(call->pitch):1;
+        const float axes[16]={c,0,-s,0, a*s,b*scale,a*c,0, b*s,-a*scale,b*c,0, o->pos[0],o->pos[1],o->pos[2],1};
+        memcpy(storage,axes,sizeof storage);
+        place=storage;
+    }
     const SkinRange *shared=pose_range(call);
     PROFILE_BEGIN(start_general);
     #ifdef PROFILE_RENDER
@@ -890,6 +906,7 @@ void draw_model(const Draw *call){
     for(unsigned phase=0;phase<=2;phase++){
     if(phase&&!(extra&(1u<<phase)))continue;
     if(phase)vertex_stride(sizeof(Vertex));
+    const int8_t *glow=phase==1?glow_normals(call):NULL;
     int overlay=0;
     unsigned nused=0;
     float mapping[8];
@@ -1049,7 +1066,11 @@ void draw_model(const Draw *call){
                     Vertex *v=&model[i];
                     scene_stats[16]++;
                     const PackedVertex *in=packed_at(m,raw);
-                    pose_vertex(v,in,call,shared,raw);v->normal[3]=1;
+                    // Only the inflated shell uses the smoothed normal. A
+                    // second copy of the same pose must keep its base light.
+                    if(glow)skin_normal(v,in,call,glow+raw*3);
+                    else pose_vertex(v,in,call,shared,raw);
+                    v->normal[3]=1;
                     // Ground cover already received its complete world matrix in pose_vertex.
                     if(call->kind!=MEDIA_FLORA&&(o->kind||call->kind!=MEDIA_WORLD))transform(v,place);
                     if(phase)glow_vertex(v,expand,dark,phase==2);
@@ -1103,8 +1124,16 @@ static void effect_boundary(void){
     p=pb_push1(p,NV097_BREAK_VERTEX_BUFFER_CACHE,0);
     field_end(p);
 }
+static int quad_visible(const SpriteQuad *b){
+    if(!(b->rgba[3]>0&&b->width>0&&b->height>0))return 0;
+    const float z=camera_depth(b->pos);
+    return z>near_plane&&!sprite_outside(&sprite_bounds,m_view,b->pos,z,b->width,b->height);
+}
 void draw_quads(unsigned kind,const Surface *s,const SpriteQuad *q,unsigned count,int depth){
     if(!count||!s||!s->bytes)return;
+    // No texture lookup or GPU state changes for a completely hidden batch.
+    while(count&&!quad_visible(q)){++q;--count;}
+    if(!count)return;
     vertex_stride(sizeof(Vertex));
     sprite_material(kind,s);
     uint32_t *p=field_begin(6);
@@ -1120,7 +1149,7 @@ void draw_quads(unsigned kind,const Surface *s,const SpriteQuad *q,unsigned coun
     unsigned n=0;
     for(unsigned i=0;i<count;i++){
         const SpriteQuad *b=q+i;
-        if(!(b->rgba[3]>0&&b->width>0&&b->height>0&&camera_depth(b->pos)>near_plane))continue;
+        if(i&&!quad_visible(b))continue;
         unsigned f=b->frame>24?6:b->frame>>2;
         float x0=f&&!(f&1)?.5f:0,y0=f==3||f==4?.5f:0;
         float dx=f?.5f:1,dy=f&&f<5?.5f:1;

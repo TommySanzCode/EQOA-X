@@ -16,7 +16,7 @@ import native
 HERE = Path(__file__).resolve().parent
 MINGW = Path('C:/msys64/mingw64')
 CSC = Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319'
-VERSION = '0.15.0'
+VERSION = '0.15.1'
 LIBS = ('clang.exe lld.exe libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll '
         'libclang-cpp.dll libLLVM-21.dll libffi-8.dll libxml2-16.dll libiconv-2.dll '
         'liblzma-5.dll zlib1.dll libzstd.dll').split()
@@ -25,7 +25,7 @@ PYLIB = ('_bz2 _ctypes _decimal _elementtree _hashlib _lzma _queue _socket '
          '_uuid _zoneinfo pyexpat select unicodedata').split()
 OMIT = {"site-packages","test","tests","idlelib","tkinter","turtledemo","venv",
         "ensurepip","lib2to3","distutils","__pycache__","pydoc_data"}
-READER_NAMES = 'interface actors rings atlas flora disc sound cloth_masks worldbuild'.split()
+READER_NAMES = 'interface actors rings atlas flora disc sound cloth_masks worldbuild icetombart'.split()
 
 
 def files(folder, pat='*'):
@@ -35,6 +35,19 @@ def files(folder, pat='*'):
         if p.is_file() and not (set(p.relative_to(folder).parts) & {".git", "__pycache__"}):
             yield p
 
+
+def add_numpy(add):
+    """Numerical runtime for the disc model recipes, including its BLAS license."""
+    dist=importlib.metadata.distribution("numpy")
+    if dist.version!="1.26.4":
+        raise RuntimeError("Build the standalone converter with NumPy 1.26.4.")
+    for f in dist.files:
+        if f.name.startswith(("LICENSE","COPYING")):
+            add(Path(dist.locate_file(f)), "notices/NumPy/"+f.as_posix())
+        elif f.parts[0] in ("numpy","numpy.libs") and f.suffix in (".py",".pyd",".dll"):
+            # _multiarray_tests is imported by NumPy's production runtime.
+            if "tests" not in f.parts:
+                add(Path(dist.locate_file(f)), "runtime/Lib/site-packages/"+f.as_posix())
 
 def add_runtime(add):
     if sys.version_info[:2] != (3,12) or sys.maxsize <= 2**32:
@@ -54,6 +67,7 @@ def add_runtime(add):
             if not (set(rel.parts) & OMIT):
                 lib.write(p,rel.as_posix())
     add(standard.getvalue(), 'runtime/python312.zip')
+    add_numpy(add)
     pillow=importlib.metadata.distribution('Pillow')
     pil=Path(pillow.locate_file('PIL'))
     for p in files(pil):
@@ -105,7 +119,9 @@ def add_readers(add,kit):
     for name in READER_NAMES:
         rel='xbox/host/target/release/'+name+'.exe'
         add(kit/rel,rel)
-    for spec in files(kit/'xbox/host/target/release/recipes','*.json'):
+    import extra_worlds
+    recipes=kit/'xbox/host/target/release/recipes'
+    for spec in sorted(recipes.glob('*.json')) + [recipes/'models'/f for f in extra_worlds.art_files()]:
         add(spec,spec.relative_to(kit).as_posix())
     cargo=Path(os.environ.get('CARGO_HOME',Path.home()/'.cargo'))/'registry/src'
     crates=tomllib.loads((kit/'xbox/host/Cargo.lock').read_text(encoding='utf-8'))['package']
@@ -166,7 +182,7 @@ def payload(kit,source,output):
             add(p, 'notices/'+p.relative_to(source/'licenses').as_posix())
         add(source/'CREDITS.md', 'notices/CREDITS.md')
         add(HERE/'README.md','notices/Converter.md')
-        add(f'EQOA-X {VERSION}\nCPython {sys.version.split()[0]}\nPillow {PIL.__version__}\n'.encode(),
+        add(f'EQOA-X {VERSION}\nCPython {sys.version.split()[0]}\nPillow {PIL.__version__}\nNumPy 1.26.4\n'.encode(),
             'notices/Versions.txt')
         print(len(seen), 'files.')
     print('Payload SHA-256',digest(output),flush=True)

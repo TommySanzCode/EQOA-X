@@ -22,8 +22,10 @@ def compile_payload(payload, offline):
     go,env=tools(False,offline)
     server=SERVER_DIR
     patch=overlay(server,True)
-    extra_worlds.tools(server,go,env,payload)
-    for name in ('gameserver','modelbake','groundbake'):
+    # A host needs the world and ground builders. Conversion-only models
+    # and their art recipes are supplied with the separate offline kit.
+    extra_worlds.tools(server,go,env,payload,bake=True)
+    for name in ('gameserver','modelbake'):
         args=[go,'build','-mod=readonly','-trimpath','-buildvcs=false','-ldflags=-s -w']
         if name=='gameserver':
             args.append('-overlay='+str(patch))
@@ -31,14 +33,18 @@ def compile_payload(payload, offline):
     env=os.environ.copy()
     if Path('C:/msys64/mingw64/bin').exists():
         env['PATH']=r'C:\msys64\mingw64\bin;'+env['PATH']
-    env["CARGO_ENCODED_RUSTFLAGS"]='\x1f'.join(
-        '--remap-path-prefix='+str(path)+'='+alias for path,alias in
-        ((XBOX,'xbox'),(Path.home(),'home')))
+    # rustc uses the last matching prefix. A project or build cache under
+    # the home directory must be normalized before that wider rule wins.
+    target=Path(env.get('CARGO_TARGET_DIR',XBOX/'host/target')).resolve()
+    env['CARGO_TARGET_DIR']=str(target)
+    prefixes=((Path.home(),'home'),(XBOX,'xbox'),(target,'target'))
+    flags=['--remap-path-prefix='+str(path)+'='+name for path,name in prefixes]
+    flags.append('-Clink-arg=-Wl,--no-insert-timestamp')
+    env["CARGO_ENCODED_RUSTFLAGS"]='\x1f'.join(flags)
     args=['cargo','+stable-x86_64-pc-windows-gnu','build','--locked','--release','--bin','session']
     if offline:
         args.append('--offline')
     subprocess.run(args,cwd=XBOX/'host',check=True,env=env)
-    target=Path(env.get('CARGO_TARGET_DIR',XBOX/'host/target'))
     shutil.copyfile(target/'release/session.exe',payload/'session.exe')
     for name in ['host.ini','config.yaml']:
         shutil.copyfile(XBOX/'server'/name,payload/name)
@@ -93,8 +99,8 @@ def version_info(path):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--work',type=Path,default=XBOX/'dist/work-0.15.0')
-    p.add_argument('--out',type=Path,default=XBOX/'dist/release-0.15.0')
+    p.add_argument('--work',type=Path,default=XBOX/'dist/work-0.15.1')
+    p.add_argument('--out',type=Path,default=XBOX/'dist/release-0.15.1')
     p.add_argument('--offline',action='store_true')
     p.add_argument('--freeze-only',action='store_true',help='reuse the four freshly built programs')
     p.add_argument('--payload-only',action='store_true')

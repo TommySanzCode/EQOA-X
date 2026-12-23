@@ -181,15 +181,15 @@ def main():
         iso_sdk.check(root)
         print("[1/8] Checking and extracting the original disc", flush=True)
         subprocess.run([sys.executable,"-B","tools/disc.py","--iso",iso], cwd=root, env=env, check=True)
-        # Use a private import directory if the PC has no compatible Pillow.
-        have_pillow = subprocess.run([sys.executable, "-c", "from PIL import Image, ImageDraw; Image.Transpose"],
+        # Use a private import directory if the PC has no compatible image or array libraries.
+        have_art_libs = subprocess.run([sys.executable, "-c", "from PIL import Image, ImageDraw; import numpy; Image.Transpose; assert tuple(map(int,numpy.__version__.split('.')[:2])) >= (1,26)"],
                                      env=env, cwd=root, capture_output=True)
-        if have_pillow.returncode:
+        if have_art_libs.returncode:
             if a.offline:
-                raise RuntimeError("Offline builds require Pillow 11.3 or newer.")
+                raise RuntimeError("Offline builds require Pillow 11.3 or newer and NumPy 1.26 or newer.")
             packages = root / "packages"
             subprocess.run([sys.executable, "-m", "pip", "install", "--only-binary=:all:",
-                            "--target", packages, "Pillow>=11.3,<13"], cwd=root, env=env, check=True)
+                            "--target", packages, "Pillow>=11.3,<13", "numpy==1.26.4" if sys.version_info[:2] < (3,13) else "numpy>=2.1,<3"], cwd=root, env=env, check=True)
             env["PYTHONPATH"] = str(packages)
         subprocess.run([sys.executable, "-B", "-u", "xbox/iso_pipeline.py", "--iso", iso, *opts],
                        cwd=root, env=env, check=True)

@@ -1,5 +1,6 @@
 // ADPCM and tracker playback for world sounds. The catalogue is immutable
 // while the audio device is active. Decoding only reads installed pages.
+#include "audible.hpp"
 namespace voices {
 using namespace eqoa_frontend::ui_audio;
 constexpr unsigned page_bytes=16384, streams=16;
@@ -10,6 +11,8 @@ struct Record {
 static_assert(sizeof(Record)==48);
 client::File bank;
 Record catalogue[1024];
+audible::Requests<Record> effects;
+bool previous_effects;
 unsigned count,serial,seed=0x16062;
 float fx_level,music_level,eye[3],right[2];
 // Same per-channel filtered noise and gain ramp as weather_zones::WindBed.
@@ -144,7 +147,7 @@ Voice *handle(int id){
     for(auto &v:slots)if(v.r&&v.token==(unsigned)id)return &v;
     return nullptr;
 }
-Voice *start(Kind kind,unsigned owner,const Record *r,bool repeat=false){
+Voice *start(Kind kind,unsigned owner,const Record *r,bool repeat=false,int offer=-1){
     if(!r)return nullptr;
     Voice *out=nullptr;
     for(auto &v:slots){
@@ -153,16 +156,40 @@ Voice *start(Kind kind,unsigned owner,const Record *r,bool repeat=false){
         if(!out||v.level[0]+v.level[1]<out->level[0]+out->level[1])out=&v;
     }
     if(!out)return nullptr;
+    if(out->r&&offer>=0&&offer<=out->level[0]+out->level[1])return nullptr;
     *out={};out->r=r;out->kind=kind;out->owner=owner;
     out->token=(++serial)&0x7fffffff;
     out->base[0]=out->base[1]=~0u;out->phase=4096;
     out->repeat=r->repeat?r->repeat:repeat?1:0;
     out->set(1,0);return out;
 }
+// A spell can create multiple positional sounds. Reconcile them once per
+// frame under the existing audio lock and release casters that left earshot.
+void apply_effects(){
+    for(auto &v:slots)if(v.r&&v.kind==Kind::Effect)v.touched=false;
+    for(unsigned i=0;i<effects.count;i++){
+        const auto &s=effects.item[i];
+        if(auto *v=find(Kind::Effect,s.owner))if(v->r==s.record)v->set(s.level,s.pan);
+    }
+    for(auto &v:slots)if(v.r&&v.kind==Kind::Effect&&!v.touched)v.r=nullptr;
+    for(unsigned i=0;i<effects.count;i++){
+        const auto &s=effects.item[i];
+        if((!s.first&&!s.record->repeat)||find(Kind::Effect,s.owner))continue;
+        Voice candidate{};
+        candidate.kind=Kind::Effect;candidate.r=s.record;candidate.set(s.level,s.pan);
+        const int offer=candidate.level[0]+candidate.level[1];
+        if(offer)if(auto *v=start(Kind::Effect,s.owner,s.record,false,offer))v->set(s.level,s.pan);
+    }
+    effects.count=0;
+}
 void pump(){
     // Page ownership and lifetime decisions happen under SDL's lock.
     // Only the main thread may start a new voice or read from the disk.
     SDL_LockAudioDevice(device);
+    if(effects.count||previous_effects){
+        previous_effects=effects.count!=0;
+        apply_effects();
+    }
     for(unsigned i=0;i<streams;i++){
         Voice &v=slots[i];
         if(!v.r)continue;
@@ -199,6 +226,16 @@ float spatial(const float *p,float radius,float &pan,unsigned flags=0x40000){
     if(flags&0x80000)return 1-t*t*t*t;
     if(flags&0x100000){float u=1-t;return u*u*u*u;}
     return 1-t;
+}
+void queue_effect(unsigned owner,unsigned id,const float *p,float size,unsigned flags,bool first){
+    const auto *r=lookup(id);if(!r)return;
+    const float radius=size*r->radius;
+    if(!(radius>0))return;
+    const float x=p[0]-eye[0],y=p[1]-eye[1],z=p[2]-eye[2];
+    const float d=x*x+y*y+z*z;
+    if(d>=radius*radius)return;
+    float pan=0,level=spatial(p,radius,pan,flags)*r->gain;
+    effects.add({owner,r,d/(radius*radius),level,pan,first});
 }
 void positioned(Kind kind,unsigned owner,unsigned id,const float *p,float size,unsigned flags,bool first){
     auto *r=lookup(id);if(!r)return;

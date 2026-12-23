@@ -1,4 +1,4 @@
-// EQOA-X 0.15.0 | Windows offline disc converter
+// EQOA-X 0.15.1 | Windows offline disc converter
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -18,8 +18,8 @@ using FolderBrowser = System.Windows.Forms.FolderBrowserDialog;
 
 [assembly: AssemblyTitle("EQOA-X Disc Converter")]
 [assembly: AssemblyProduct("EQOA-X")]
-[assembly: AssemblyVersion("0.15.0.0")]
-[assembly: AssemblyFileVersion("0.15.0.0")]
+[assembly: AssemblyVersion("0.15.1.0")]
+[assembly: AssemblyFileVersion("0.15.1.0")]
 
 namespace Frontiers {
     static class Package {
@@ -108,7 +108,7 @@ namespace Frontiers {
                 string temp = Path.Combine(parent,"EQX-" + Path.GetRandomFileName());
                 bool created = false;
                 try {
-                    log.WriteLine("EQOA-X Converter 0.15.0   " + DateTime.Now.ToString("s"));
+                    log.WriteLine("EQOA-X Converter 0.15.1   " + DateTime.Now.ToString("s"));
                     iso = Path.GetFullPath(iso);
                     output = Path.GetFullPath(output).TrimEnd('\\');
                     CheckImage(iso);

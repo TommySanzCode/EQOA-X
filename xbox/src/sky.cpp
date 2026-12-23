@@ -254,6 +254,7 @@ extern "C" int sky_pass(unsigned sprite,const Surface *base,Surface *dest,int ov
         dest->rgba[3]=byte(value);
         return dest->rgba[3]!=0;
     }
+    if(lighting.haze>0){dest->alpha=0;dest->blend=3;}
     for(int i=0;i<3;i++)dest->rgba[i]=sky_gradient?255:uint8_t(lighting.tint>>(16-i*8));
     if(sprite==1||base->layer>1)return 1;
     unsigned choice=wx.to;float alpha=base->layer?64:255;

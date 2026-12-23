@@ -35,7 +35,7 @@ def runtime_manifest():
         binary = (player / name).read_bytes()
         if not binary.startswith(b"XBEH") or len(binary) < 1024**2:
             raise ValueError(f"Invalid Xbox executable {name}")
-        if file == "client" and b"Graphics revision 0.15.0" not in binary:
+        if file == "client" and b"Graphics revision 0.15.1" not in binary:
             raise ValueError("Unexpected client version")
         expected[name] = receipt[key]
     import extra_worlds
@@ -83,7 +83,7 @@ def main():
         iso_frontend.build(ROOT)
         iso_inputs.audio()
         print("[5/8] Converting the disc and community worlds, characters, foliage, UI and maps")
-        iso_world.build(ROOT)
+        iso_world.build(ROOT, iso=args.iso)
         import extra_worlds
         extra_worlds.convert(ROOT,args.iso)
         iso_inputs.tables()

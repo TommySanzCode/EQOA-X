@@ -79,12 +79,42 @@ struct Panel {
 }
 void settings_draw(Canvas &c){
     namespace o=option_ui;
+    if(l.which==o::playlist){
+        const auto &dj=disc_music::player;
+        o::Panel p(c,444,15);
+        char buf[72];
+        snprintf(buf,sizeof buf,"Disc music    %u / %u",dj.index+1,disc_music::count);
+        p.choice(320,0,buf,false);
+        const unsigned first=dj.index<3?0:dj.index+4>disc_music::count?disc_music::count-7:dj.index-3;
+        for(unsigned i=0;i<7;i++)
+            p.choice(320,i+2,disc_music::songs[first+i].name,first+i==dj.index);
+        const char *repeat=dj.repeat==disc_music::All?"All":dj.repeat==disc_music::One?"One":"Off";
+        snprintf(buf,sizeof buf,"Repeat   %s       Shuffle   %s",repeat,dj.shuffle?"On":"Off");
+        p.choice(320,10,dj.failed?"Track unavailable":buf,false);
+        c.prompt(p.row(12)-10+field_display::top,dj.active?"A  Stop     X  Repeat     Y  Shuffle":"A  Play     X  Repeat     Y  Shuffle",menu_display::black);
+        c.prompt(p.row(14)-10+field_display::top,"Left / Right  Page      B  Back",menu_display::black);
+        return;
+    }
     if(l.which==o::menu){
         static constexpr unsigned pages[]={773,778,800,482};
         o::Panel p(c,300,9,788);
         for(unsigned i=0;i<4;i++)p.choice(320,i+1,word(pages[i]),i==l.cursor);
         p.button('A',212,40,6);p.button('B',753,152,6);
         c.prompt(p.row(8)-11+field_display::top,"Y  Xbox options",menu_display::black);return;
+    }
+    if(l.which==o::services){
+        namespace co=character_options;
+        const auto &r=service_map::edit;
+        o::Panel p(c,456,13);
+        p.control(1,"Map services",r.enabled?"On":"Off",0,l.cursor==0);
+        for(unsigned i=0;i<7;i++){
+            unsigned v=r.color[i];
+            p.control(i+2,service_map::titles[i],co::colors[v],0,l.cursor==i+1);
+            c.box(p.x+421,p.row(i+2)-4+field_display::top,10,10,v?co::swatches[v]:0xffd4c06f);
+        }
+        p.control(9,"Spell merchants",r.mine?"My class":"All",0,l.cursor==8);
+        c.prompt(p.row(11)-10+field_display::top,"Start  Save     B  Colors",menu_display::black);
+        return;
     }
     if(l.which==o::display||l.which==o::color){
         namespace co=character_options;
@@ -104,7 +134,7 @@ void settings_draw(Canvas &c){
             if(k>=co::npc&&k<=co::enemy&&v)c.box(p.x+421,p.row(i+1)-4+field_display::top,10,10,co::swatches[v]);
         }
         if(l.which==o::display)p.control(9,"Favor same floor",co::local_edit&co::same_floor?"On":"Off",0,l.cursor==8);
-        c.prompt(p.row(o::rows()+2)-10+field_display::top,l.which==o::display?"Y  Colors     Start  Save     B  Back":"Y  Display     Start  Save     B  Back",menu_display::black);
+        c.prompt(p.row(o::rows()+2)-10+field_display::top,l.which==o::display?"Y  Colors     Start  Save     B  Back":"X  Map     Y  Display     Start  Save     B  Back",menu_display::black);
         return;
     }
     if(l.which==o::confirm){
@@ -140,4 +170,8 @@ void settings_draw(Canvas &c){
             j==10?prefs.fx_volume:prefs.music_volume,i==l.cursor);
     }
     p.button('B',750,40,count+2);
+    if(l.which==o::sound){
+        c.pad_button(p.x+241,p.row(count+2)-6+field_display::top,'X');
+        field_display::text(c,p.x+262,p.row(count+2)-10,"Disc music",menu_display::black,1);
+    }
 }

@@ -18,7 +18,7 @@ enum Requests {
     HELP_ACTION, REPAIR_ACTION, GUIDE_ACTION, TEAM_ACTION, MARKET_ACTION, FIELD_CAPS, QUICK_CHOICE, BODY_STATE, PACK_ACTION, SWING_REQUEST, SET_ACTION, DUEL_ACTION, FISH_ACTION, ROSTER_QUERY, PLAY_LOOK, DELETE_HERO, REPORT_ACTION, RACE_QUERY, CREATE_CUSTOM, FIELD_SETTINGS, LIFE_QUERY, COUNTER_QUERY, PARITY_QUERY, DIALOG_REPLY, WORLD_FILES, LOOK_QUERY, WORN_QUERY, MEMBER_QUERY
 };
 enum Responses {
-    CREATION_DETAILS=228, ORIGINAL_STEPS=229, CLASS_LIST=230,
+    CREATION_DETAILS=228, ORIGINAL_STEPS=229, CLASS_LIST=230, MAP_VENDORS=231, ARENA_EVENT=232,
     STATUS=101,SHARD_LIST,CHAR_LIST,WORLD_ENTRY,ENTITY_LIST,MESSAGE,INVENTORY,
     ABILITIES,QUESTS,DIALOG,TELEPORT,ACTION,LEVEL,NAME,ERROR_MSG,CONDITION,
     REFRESH_MENU, TARGET_INFO, SHOP, LOOT, INVITATION, EFFECTS, VAULT, BALANCE, SOUND_CUE,
@@ -187,6 +187,8 @@ typedef struct {
 typedef struct {
     unsigned stamp,world,offered,filters,filter,steps,markers,revision;
     QuestProgress journal[8];QuestPin pins[144];
+    unsigned vendors;
+    struct {unsigned id,profession;} vendor[MAX_ENTITIES];
     unsigned sender,shared;float gx,gz;char region[44];
 } Guide;
 typedef struct {unsigned id,job,level,hp,power,group,merc;char name[36];} RaidRow;
@@ -303,6 +305,7 @@ typedef struct {
         struct { unsigned at,cut;float eye[3],look[3]; } mark[24];
         unsigned since,sent;
     } intro;
+    unsigned arena_song,arena_ending;
     struct {unsigned revision,mode,id,running,enemy,pet,invite,remaining,level,
                      mine,theirs,accepted,ready,items;char name[32];} duel;
     struct {

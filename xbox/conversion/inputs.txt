@@ -328,10 +328,15 @@ xbox/network/jent_nxdk.h
 xbox/server/prepare.py
 xbox/src/Makefile
 xbox/src/actor_bounds.hpp
+xbox/src/face_groups.hpp
+xbox/src/npc_ground.hpp
 xbox/src/actor_spans.h
 xbox/src/actors.cpp
 xbox/src/actors.h
+xbox/src/audible.hpp
 xbox/src/ambience.inc
+xbox/src/arena_media.hpp
+xbox/src/arena_stream.inc
 xbox/src/atlas.cpp
 xbox/src/atlas.h
 xbox/src/attributes_display.inc
@@ -341,6 +346,7 @@ xbox/src/build.sh
 xbox/src/camera_visibility.hpp
 xbox/src/cape_fit.inc
 xbox/src/chat.inc
+xbox/src/clip_sides.h
 xbox/src/clip_triangles.h
 xbox/src/combat_display.inc
 xbox/src/combat_view.hpp
@@ -352,6 +358,7 @@ xbox/src/counter.inc
 xbox/src/creation.inc
 xbox/src/creation_display.hpp
 xbox/src/dialog_display.inc
+xbox/src/disc_music.hpp
 xbox/src/disk.cpp
 xbox/src/disk.hpp
 xbox/src/duel.inc
@@ -380,6 +387,8 @@ xbox/src/hud_tiles.h
 xbox/src/instance.inc
 xbox/src/interface.hpp
 xbox/src/launch.h
+xbox/src/display_format.h
+xbox/src/native_tv.h
 xbox/src/life.inc
 xbox/src/lobby.cpp
 xbox/src/lobby_display.hpp
@@ -388,6 +397,7 @@ xbox/src/loot_display.inc
 xbox/src/main.c
 xbox/src/market.inc
 xbox/src/market_display.inc
+xbox/src/map_roles.inc
 xbox/src/media.cpp
 xbox/src/media.h
 xbox/src/menu_location.hpp
@@ -397,6 +407,7 @@ xbox/src/navigation.inc
 xbox/src/near_clip.h
 xbox/src/near_texture.h
 xbox/src/occlusion.hpp
+xbox/src/actor_cover.hpp
 xbox/src/origin_guide.inc
 xbox/src/overlay.inc
 xbox/src/pack_actions.inc
@@ -421,6 +432,7 @@ xbox/src/trainer_display.inc
 xbox/src/quest_display.inc
 xbox/src/quick_bars.hpp
 xbox/src/quick_chat.inc
+xbox/src/quick_gems.inc
 xbox/src/region.cpp
 xbox/src/region.hpp
 xbox/src/render_profile.h
@@ -456,6 +468,7 @@ xbox/src/spells.cpp
 xbox/src/spells.h
 xbox/src/start_menu.hpp
 xbox/src/start_menu.inc
+xbox/src/sprite_bounds.h
 xbox/src/stream_layout.h
 xbox/src/style.h
 xbox/src/surface_order.h
@@ -467,6 +480,7 @@ xbox/src/trade_display.inc
 xbox/src/trails.inc
 xbox/src/uv_scroll.h
 xbox/src/video.c
+xbox/src/view_budget.hpp
 xbox/src/voices.inc
 xbox/src/volumes.cpp
 xbox/src/walk_bridge.cpp

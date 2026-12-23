@@ -3,6 +3,7 @@
 // Drain before changing vertex banks, overwriting the cache, switching
 // primitive paths, or returning from the world pass.
 #include "surface_order.h"
+#include "clip_sides.h"
 enum { MAX_PIECES=128, GROUP_BUCKETS=256 };
 typedef struct WorldPiece {
     const uint16_t *ix;
@@ -17,6 +18,7 @@ typedef struct WorldGroup {
 static struct {
     int enabled;
     float projection[16];
+    ClipSides sides;
     TileOrder order;
     TileRange pending_box;
     unsigned pending_group;
@@ -27,7 +29,10 @@ static struct {
 } schedule;
 static void start_world_groups(const RwlFrame *frame){
     schedule.enabled=frame&&!frame->portrait;
-    if(schedule.enabled)memcpy(schedule.projection,frame->combined,64);
+    if(schedule.enabled){
+        memcpy(schedule.projection,frame->combined,64);
+        set_clip_sides(&schedule.sides,frame->combined);
+    }
 }
 static int same_world_material(const WorldGroup *g,const Surface *s,unsigned tint){
     // UV transforms, scrolling and placement lighting already live in

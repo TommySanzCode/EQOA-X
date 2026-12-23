@@ -1,4 +1,4 @@
-# EQOA-X Server 0.15.0
+# EQOA-X Server 0.15.1
 
 Host a community world from one Windows PC. Players connect from their original Xbox. The Windows manager keeps the world and the Xbox listener together.
 
@@ -61,6 +61,8 @@ Choose a shared or personal bank before creating characters. The manager locks t
 
 ## Back up and restore
 
+Before using a separate database maintenance tool, save the world and keep a complete backup. For example, a server restart can record links to new Ascended loot. The older loot script's undo then leaves the linked items in the database. To return to the exact pre-change state, restore the full backup as a separate profile and check it before allowing players to join. A restore returns all progress to the backup time.
+
 **Back up now** creates a private ZIP containing the saved world, identity, settings and any imported world tables. A running world uses a consistent database snapshot. For the latest character positions, camp and stop the world before the backup. Store backups in a private location. They are unencrypted and contain account data and a private key.
 
 If **Server identity changed** appears on the Xbox, check that you chose the right profile. If you deliberately replaced it with a new world, press B for the server list, select the old address, then Y and A to forget the bookmark. Refresh with X, reconnect and match both fingerprint lines with the manager. Cancel if they differ or if the change was unexpected.
@@ -79,12 +81,12 @@ rustup toolchain install stable-x86_64-pc-windows-gnu
 python -B manager/package_manager.py
 ~~~
 
-The first build fetches third-party dependencies. Use `--offline` only with all dependencies cached. The program is written to `dist/release-0.15.0/EQOA-X-Server.exe`. The temporary payload is in `dist/work-0.15.0/payload`. No operator ISO, world database, identities or live configuration are needed to build.
+The first build fetches third-party dependencies. Use `--offline` only with all dependencies cached. The program is written to `dist/release-0.15.1/EQOA-X-Server.exe`. The temporary payload is in `dist/work-0.15.1/payload`. No operator ISO, world database, identities or live configuration are needed to build.
 
 For an isolated test, use a fresh report file. This starts a disposable loopback world and verifies restore and restart. Ports 9735, 10070 and 33744 must be free during this check. Supply `--offline-seed PATH` for the verified starter if offline.
 
 ~~~powershell
-$app = Resolve-Path .\dist\release-0.15.0\EQOA-X-Server.exe
+$app = Resolve-Path .\dist\release-0.15.1\EQOA-X-Server.exe
 Start-Process -FilePath $app -ArgumentList '--verify check.json' -Wait -PassThru -WindowStyle Hidden
 Get-Content check.json
 ~~~

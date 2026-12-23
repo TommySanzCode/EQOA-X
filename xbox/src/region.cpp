@@ -1,10 +1,12 @@
 // Stream the disc's world/zone BSP trees and room records on demand.
 // The small Xbox working set is selected around the current eye and feet.
 #include "region.hpp"
+#include "npc_ground.hpp"
 #include "world_ids.hpp"
 #include "sight.hpp"
 #include "shadow.hpp"
 #include "occlusion.hpp"
+#include "actor_cover.hpp"
 #include "frustum.hpp"
 #include "disk.hpp"
 #include "mesh_stream.hpp"
@@ -47,7 +49,10 @@ struct Blocker {
     const Mesh *cached()const{return media_cached_world(at,bytes);}
 };
 Blocker blockers[768];
+face_groups::Cache local_faces;
 occlusion::Map covers;
+actor_cover::Field actor_field;
+occlusion::WallCache walls;
 struct Pending {
     Blocker model;
     float distance2;
@@ -149,6 +154,10 @@ template<unsigned capacity> struct Nearby {
     }
 };
 Nearby<8192> scenery;
+struct RidgeView {
+    float eye[3],cap,range,elevations[16];
+    bool valid;
+} ridge_view;
 Nearby<1024> sweep;
 Nearby<512> music_regions;
 // World collision placements are immutable for the lifetime of a zone.
@@ -210,6 +219,7 @@ bool water_surface(const env::Zone &zone,const V &a,const V &b,const V &c){
 void forget_selections(){
     for(auto &p:patches)p.valid=false;
     next_patch=0;
+    ridge_view.valid=false;
     scenery.valid=sweep.valid=music_regions.valid=false;
 }
 void prepare_scenery(const float *eye,float range){
@@ -604,6 +614,9 @@ extern "C" int media_around(const float *at){
 extern "C" int media_open_world(unsigned id,const float *at){
     if(!area_id::stream(id))return 0;
     if(active&&header.world==id)return media_around(at);
+    local_faces.reset();
+    walls.reset();
+    actor_field.cache.reset();
     forget_selections();
     active=false;active_count=0;primary=-1;
     memset(zones,0,sizeof zones);for(auto &p:bank->entries)p.zone=-1;
@@ -656,7 +669,32 @@ extern "C" const Special *media_music(const float *at){
     }
     return music;
 }
-extern "C" int media_occluded(const float *lo,const float *hi){return covers.hidden(lo,hi);}
+static bool actor_hidden(const float *lo,const float *hi){
+    if(!covers.enabled)return false;
+    occlusion::Extent box;
+    if(!covers.bounds(lo,hi,box))return false;
+    if(box.near_z>covers.closest+.125f&&covers.hidden(box))return true;
+    if(box.near_z<4.f)return false;
+    // The original masks continue to decide static visibility. Spend
+    // this extra work only on animated boxes. Never remove a blocker
+    // used for aiming, name checks, shadows or surface contacts.
+    if(!actor_field.ready){
+        actor_field.ready=true;
+        for(unsigned i=0;i<blocker_count&&actor_field.budget&&actor_field.count<actor_field.limit;i++){
+            const auto &b=blockers[i];
+            const auto &o=*b.object;
+            if(o.bounds.hi[1]-o.bounds.lo[1]<4.f||b.bytes<2048||
+               distance(o.bounds,actor_field.camera)>22*22)continue;
+            // Only world-space room positions or normal rigid placements.
+            const auto &p=*b.place;
+            if(!p.kind&&(p.pos[0]||p.pos[1]||p.pos[2]||p.yaw||o.cosine!=1))continue;
+            actor_field.add(covers,p,o.sine,o.cosine,b.cached(),b.at,b.bytes);
+        }
+    }
+    if(lighting.clip_z>0&&box.near_z>lighting.clip_z)box.near_z=lighting.clip_z;
+    return actor_field.hidden(box);
+}
+extern "C" int media_occluded(const float *lo,const float *hi){return actor_hidden(lo,hi);}
 static bool visible_model(const Pending &candidate){
     const Bounds &box=candidate.model.object->bounds;
     return !(candidate.distance2>4&&covers.hidden(box.lo,box.hi));
@@ -767,17 +805,33 @@ static void submit_world(const Pending &pending_model,const Pending *end,const P
     if(!mesh->skinned&&blocker_count<768&&pending_model.distance2<54*54)
         blockers[blocker_count++]=item;
 }
-static void flush_world(unsigned queued){
+static void flush_world(unsigned queued,unsigned load){
+    // Avoid building extra masks in sparse views. Approximate cost with
+    // bytes of visible geometry and a small allowance per placement.
+    // Only add masks from already resident terrain. Preserve draw order.
+    if(covers.enabled&&queued>=32&&load>=448*1024){
+        const bool limited=load<768*1024;
+        if(limited&&walls.project>320)walls.project=320;
+        for(unsigned i=0;i<queued&&walls.project;++i){
+            const Pending &v=pending[i];
+            if(v.distance2>=(limited?48*48:80*80)||v.model.place->kind)continue;
+            const auto &o=*v.model.object;
+            if(o.bounds.hi[1]-o.bounds.lo[1]<=4.f)continue;
+            const auto *mesh=v.model.cached();
+            if(const auto *list=walls.find(mesh,v.model.at,v.model.bytes))
+                covers.add(*v.model.place,mesh,o.sine,o.cosine,list);
+        }
+    }
     const Pending *checked_until=pending;
     for(unsigned i=0;i<queued;i++)submit_world(pending[i],pending+queued,checked_until);
 }
-extern "C" void media_render(const float *eye,const float *m,float range){
-    blocker_count=0;
-    water_used=0;
-    covers.reset(m,active&&area_id::playable(header.world));
-    unsigned queued=0;
-    forward={m[3],m[7],m[11]};
-    if(!active)return;
+// A new view can estimate its workload from the resident placement
+// index. Keep its portals, LOD and frustum decisions identical to the
+// draw pass. The estimate never emits audio or effects or opens a mesh.
+template<bool estimate>
+static unsigned visit_world(const float *eye,const float *m,float range){
+    unsigned queued=0,load=0;
+    if(!active)return 0;
     prepare_scenery(eye,range);
     const auto &view=frustum::camera(m,area_id::playable(header.world));
     int z=-1;int room=media_room(eye,&z,nullptr);
@@ -800,11 +854,12 @@ extern "C" void media_render(const float *eye,const float *m,float range){
             const unsigned k=list.id(row);
             const Place &p=part.places[k];
             if(p.kind==0xb100){
-                sound_placed((part.zone<<20)^k,p.id,p.pos,p.scale);
+                if(!estimate)sound_placed((part.zone<<20)^k,p.id,p.pos,p.scale);
                 continue;
             }
             if(!outside&&p.room>=0&&(unsigned)p.room<info.rooms&&seen[p.room].l>seen[p.room].r)continue;
             const Bounds &box=part.objects[k].bounds;
+            if(!estimate&&lighting.clip_z>0&&p.bytes&&view.beyond(box.lo,box.hi,lighting.clip_z))continue;
             // RasterActor tests a sprite's origin against its off distance.
             // Terrain belongs to rooms and has no such actor distance.
             unsigned at=p.offset,bytes=p.bytes;
@@ -822,6 +877,11 @@ extern "C" void media_render(const float *eye,const float *m,float range){
             if(check_doors&&p.kind==1&&p.bytes&&p.room>=0&&unsigned(p.room)<info.rooms&&
                !(flags(part,p.room)&1)&&word(part.rooms[p.room].data,36)&&
                behind_wall(part.rooms[p.room],seen[p.room],box,m))continue;
+            if(estimate){
+                if(p.bytes)load+=bytes+512;
+                if(load>=2304*1024)return 2304*1024;
+                continue;
+            }
             if(!p.bytes){
                 if(p.kind==0xc300&&p.offset<special_count&&specials[p.offset].id==p.id)
                     volumes_add(&p,&specials[p.offset],part.zone,k);
@@ -834,16 +894,106 @@ extern "C" void media_render(const float *eye,const float *m,float range){
             if(distance2<32*32&&p.kind==1&&covers.enabled){
                 // Do not issue any extra disk reads for the occlusion test.
                 // Newly streamed occluders become usable on the next frame.
-                covers.add(p,media_cached_world(at,bytes),o.sine,o.cosine);
+                // A detailed prop like a chair can contain hundreds of
+                // tiny faces. Keep drawing it, but only use substantial
+                // silhouettes as candidate occluders.
+                const float size2=sq(box.hi[0]-box.lo[0])+sq(box.hi[1]-box.lo[1])+sq(box.hi[2]-box.lo[2]);
+                if(size2>distance2*.09f&&(bytes<6144||size2>=64.f))
+                    covers.add(p,media_cached_world(at,bytes),o.sine,o.cosine);
             }
             if(queued==2048){
-                flush_world(queued);
-                queued=0;
+                flush_world(queued,load);
+                queued=load=0;
             }
+            load+=bytes+512;
             pending[queued++]={{&p,&o,at,bytes},distance2};
         }
     }
-    flush_world(queued);
+    if(!estimate)flush_world(queued,load);
+    return load;
+}
+// The fog colour also appears on fully fogged triangles. Where high
+// ground crosses the shortened range, blend the dome into that colour
+// above the ordinary horizon. Use the active disc bounds, never a zone
+// name, an extra geometry read or a second draw of the distant mountains.
+extern "C" void media_horizon(const float *eye,float range){
+    const float cap=lighting.clip_z;
+    if(!active||!area_id::playable(header.world)||!(cap>0&&lighting.haze>0))return;
+    // This profile is relative to world directions. Turning in place
+    // can reuse it, but a move, a new range or a changed zone list cannot.
+    auto &profile=ridge_view;
+    if(profile.valid&&cap==profile.cap&&range==profile.range&&!memcmp(eye,profile.eye,12)){
+        memcpy(lighting.horizon,profile.elevations,sizeof lighting.horizon);
+        return;
+    }
+    memset(lighting.horizon,0,sizeof lighting.horizon);
+    prepare_scenery(eye,range);
+    // Equal steps in x/(x+z) per quadrant match the lookup in sky.h.
+    static constexpr float axes[4][2]={{1,0},{.9486833f,.31622777f},
+                                      {.70710678f,.70710678f},{.31622777f,.9486833f}};
+    const float floor=28.f/cap;
+    for(unsigned i=0;i<active_count;i++){
+        const auto &part=*order[i];
+        const auto &info=listing[part.zone];
+        const Selection list=scenery.range(i,info.count);
+        for(unsigned j=list.first;j<list.end;j++){
+            unsigned k=list.id(j);
+            if(k>=info.terrain)break;
+            const auto &p=part.places[k];
+            if(p.kind||!p.bytes)continue;
+            const auto &b=part.objects[k].bounds;
+            float up=b.hi[1]-eye[1];
+            if(up<=24.f)continue;
+            const float x=(b.hi[0]+b.lo[0])*.5f-eye[0],z=(b.hi[2]+b.lo[2])*.5f-eye[2];
+            const float u=(b.hi[0]-b.lo[0])*.5f,v=(b.hi[2]-b.lo[2])*.5f;
+            const float dist2=x*x+z*z,rad2=u*u+v*v;
+            if(dist2>sq(range+u+v)||dist2<sq(fmaxf(0,cap*.7f-u-v)))continue;
+            const float dist=sqrtf(dist2),radius=sqrtf(rad2);
+            const float base_distance=fmaxf(cap,dist-radius);
+            const float reach=dist+radius;
+            if(reach<=cap*.70f||up<base_distance*floor*.7f)continue;
+            const float slope=fminf(.62f,1.24f*up/sqrtf(up*up+base_distance*base_distance));
+            if(!(slope>floor))continue;
+            const float fade=fminf(1,(reach/cap-.70f)*3.33f);
+            // Blend across neighbouring columns so a turn or edge of a
+            // placement cannot switch the sky between two hard steps.
+            const float spread=fmaxf(16,dist*.42f);
+            const float inv=1/spread;
+            float a=x,c=z;
+            for(unsigned quad=0;quad<4;quad++){
+                for(unsigned j=0;j<4;j++){
+                    float &height=lighting.horizon[quad*4+j];
+                    if(height>=slope)continue;
+                    const float dot=a*axes[j][0]+c*axes[j][1];
+                    if(dot+radius<=0)continue;
+                    const float side=fabsf(a*axes[j][1]-c*axes[j][0]);
+                    const float outside=fmaxf(0,side-radius);
+                    if(outside>=spread)continue;
+                    float t=fade*(1-outside*inv)*fminf(1,(dot+radius)*inv);
+                    float h=floor+(slope-floor)*t;
+                    if(h>height)height=h;
+                }
+                float save=a;a=c;c=-save;
+            }
+        }
+    }
+    memcpy(profile.eye,eye,12);
+    memcpy(profile.elevations,lighting.horizon,sizeof lighting.horizon);
+    profile.cap=cap;profile.range=range;profile.valid=true;
+}
+extern "C" unsigned media_entry_cost(const float *eye,const float *m,float range){
+    if(!(range>160.f)||!active||!area_id::playable(header.world))return 0;
+    return visit_world<true>(eye,m,range);
+}
+extern "C" void media_render(const float *eye,const float *m,float range){
+    blocker_count=0;
+    water_used=0;
+    covers.reset(m,active&&area_id::playable(header.world));
+    walls.begin();
+    actor_field.begin();
+    memcpy(actor_field.camera,eye,12);
+    forward={m[3],m[7],m[11]};
+    visit_world<false>(eye,m,range);
 #ifdef XBOX
     video_world_done();
 #endif
@@ -893,7 +1043,8 @@ extern "C" int media_name_hidden(const float *eye,const float *head,const float 
             if(outside(o.bounds)||!segment.box(o.bounds.lo,o.bounds.hi))continue;
             const Place &p=*blockers[i].place;
             const Mesh *mesh=blockers[i].cached();
-            if(segment.local(p,o.sine,o.cosine).solid(mesh)){hit=true;break;}
+            const auto *groups=local_faces.find(mesh,blockers[i].at,blockers[i].bytes);
+            if(segment.local(p,o.sine,o.cosine).solid(mesh,nullptr,groups)){hit=true;break;}
         }
         if(!hit)return 0;
     }
@@ -987,6 +1138,62 @@ std::size_t select(float sx,float sy,float sz,float ex,float ey,float ez,float r
 }
 }
 
+
+// Probe the same resident surfaces the scene submitted. Never seek or
+// alter the walker's sweep caches while drawing the remote actors.
+bool npc_ground::support(Contact &hit,V p){
+    using namespace region;
+    if(reuse(hit,p))return true;
+    hit.valid=false;
+    auto best=probe(p);
+    if(!best.valid_input)return false;
+    const float r=radius+.01f;
+    const Bounds q{{p.x-r,p.y-reach-r,p.z-r},{p.x+r,p.y+reach+r,p.z+r}};
+    for(unsigned i=0;i<blocker_count;i++){
+        const Blocker &item=blockers[i];
+        const Object &o=*item.object;
+        const Bounds &b=o.bounds;
+        if(b.lo[0]>q.hi[0]||b.hi[0]<q.lo[0]||b.lo[2]>q.hi[2]||b.hi[2]<q.lo[2]||
+           b.lo[1]>q.hi[1]||b.hi[1]<q.lo[1])continue;
+        const auto &obj=*item.place;
+        if(obj.kind>1)continue;
+        const auto *m=item.cached();
+        if(!m||m->skinned)continue;
+        const auto *idx=mesh_indices(m);
+        const float z=obj.scale>0?obj.scale:1.f;
+        bool aligned=z==1&&o.cosine==1&&o.sine==0;
+        const auto *groups=aligned?local_faces.find(m,item.at,item.bytes):nullptr;
+        const float lo[]={q.lo[0]-obj.pos[0],q.lo[1]-obj.pos[1],q.lo[2]-obj.pos[2]};
+        const float hi[]={q.hi[0]-obj.pos[0],q.hi[1]-obj.pos[1],q.hi[2]-obj.pos[2]};
+        auto relevant=[&](const face_groups::Bounds &bb){return bb.touches(lo,hi);};
+        auto point=[&](unsigned j){
+            auto v=packed_at(m,j)->p;
+            return V{obj.pos[0]+o.cosine*v[0]+o.sine*v[2],obj.pos[1]+z*v[1],
+                     obj.pos[2]-o.sine*v[0]+o.cosine*v[2]};
+        };
+        for(unsigned k=0;k<m->passes;k++){
+            const Surface &s=surfaces(m)[k];
+            if(s.layer||s.blend==3||(s.lod!=255&&s.lod)||s.first>m->indices||s.indices>m->indices-s.first)continue;
+            if(obj.kind&&(s.alpha||s.blend))continue;
+            face_groups::visit(s,groups,relevant,[&](unsigned j){
+                if(idx[j]>=m->vertices||idx[j+1]>=m->vertices||idx[j+2]>=m->vertices)return false;
+                Face f{point(idx[j]),point(idx[j+2]),point(idx[j+1]),(int16_t)s.material,j/3,i};
+                if(outside_face(q,f.a,f.b,f.c))return false;
+                auto attempt=best;
+                if(eqoa_sphere::triangle(attempt,f)&&admissible(attempt,p.y,obj.kind!=0)){
+                    best=attempt;hit.face=f;hit.prop=obj.kind!=0;hit.valid=true;
+                }
+                return false;
+            });
+        }
+    }
+    if(!hit.valid)return false;
+    hit.height=eqoa_sphere::finish(best).center.y-radius;
+    hit.normal=best.normal;
+    hit.origin=hit.last=p;
+    return true;
+}
+
 // The selected world mesh includes terrain and placed props. Only borrow
 // its bytes if still resident. The depth test rejects occluded projections.
 unsigned shadow::receive(const Footprint &box,ShadowTriangle *triangles){
@@ -1006,20 +1213,23 @@ unsigned shadow::receive(const Footprint &box,ShadowTriangle *triangles){
             return Point{p.pos[0]+o.cosine*v[0]+o.sine*v[2],p.pos[1]+scale*v[1],
                          p.pos[2]-o.sine*v[0]+o.cosine*v[2]};
         };
+        const auto *groups=same?local_faces.find(m,blockers[i].at,blockers[i].bytes):nullptr;
+        const float least[]={lo.x,lo.y,lo.z},most[]={hi.x,hi.y,hi.z};
+        auto overlap=[&](const face_groups::Bounds &b){return b.touches(least,most);};
         auto outside=[](float x,float y,float z,float a,float b){
             return (x<a&&y<a&&z<a)||(x>b&&y>b&&z>b);
         };
         for(unsigned k=0;k<m->passes;k++){
             const Surface &s=surfaces(m)[k];
             if(s.layer||(s.lod!=255&&s.lod)||s.first>m->indices||s.indices>m->indices-s.first)continue;
-            for(unsigned j=s.first;j+2<s.first+s.indices;j+=3){
-                if(idx[j]>=m->vertices||idx[j+1]>=m->vertices||idx[j+2]>=m->vertices)continue;
+            if(face_groups::visit(s,groups,overlap,[&](unsigned j){
+                if(idx[j]>=m->vertices||idx[j+1]>=m->vertices||idx[j+2]>=m->vertices)return false;
                 const float *a=packed_at(m,idx[j])->p,*b=packed_at(m,idx[j+2])->p,*c=packed_at(m,idx[j+1])->p;
-                if(same&&(outside(a[0],b[0],c[0],lo.x,hi.x)||outside(a[2],b[2],c[2],lo.z,hi.z)))continue;
-                if(outside(a[1]*scale,b[1]*scale,c[1]*scale,lo.y,hi.y))continue;
+                if(same&&(outside(a[0],b[0],c[0],lo.x,hi.x)||outside(a[2],b[2],c[2],lo.z,hi.z)))return false;
+                if(outside(a[1]*scale,b[1]*scale,c[1]*scale,lo.y,hi.y))return false;
                 n+=box.project(place(a),place(b),place(c),triangles+n,max_triangles-n);
-                if(n==max_triangles)return n;
-            }
+                return n==max_triangles;
+            }))return n;
         }
     }
     return n;

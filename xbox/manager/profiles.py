@@ -240,6 +240,22 @@ def validate_copy(p):
         db.execute('pragma wal_checkpoint(truncate)')
 
 
+def terrain_summary(folder):
+    """Read ground headers on profile changes, outside the UI polling loop."""
+    worlds = folder/'worlds'
+    if not worlds.is_dir():
+        return 'Community, no terrain', 'NPCs can float or sink on hills. To add terrain, stop the server and use Import ISO in Profiles & backups.'
+    try:
+        extra = [i for i in COMPOSED if (worlds/f'world{i}.json').is_file()]
+        for i in [*range(6), *extra]:
+            with (worlds/'ground'/f'{i}.ground').open('rb') as f:
+                if f.read(8) != b'EQGR\x01\0\0\0':
+                    raise ValueError
+    except (OSError, ValueError):
+        return 'Incomplete terrain', 'A terrain file is missing or unreadable. Stop the server and repeat Import ISO in Profiles & backups.'
+    return ('Disc + community worlds' if extra else 'Disc, 6 regions'), ''
+
+
 def check_worlds(folder):
     names=list(WORLD_FILES)
     for group in COMPOSED.values():

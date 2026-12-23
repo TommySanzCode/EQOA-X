@@ -36,6 +36,7 @@ bool on_screen(const Creature &c,const ActorInfo &info,float scale){
     }
     // A bind pose omits reach during a swing and attached gear.
     const float radius=1.5f*sqrtf(r2)*fabsf(scale)+2.0f;
+    if(lighting.clip_z>0&&field_view->beyond(c.pos,radius,lighting.clip_z))return false;
     return field_view->sphere(c.pos,radius);
 }
 float distance_squared(const float *at){
@@ -62,7 +63,7 @@ skinning::Frame shared_poses;
 struct Player {
     const ActorInfo *model;
     uint32_t id,last,action,pose_slot;
-    float world[16],orientation[3];
+    float world[16],orientation[4];
     bool animated,pose_pending,basis_ready;
     DiskHeader *head;
     EqoaSprite sprite;
@@ -120,12 +121,19 @@ struct Player {
         // A stationary merchant or a guard walking straight keeps the
         // same basis. Compare all input bits, including signed zeros.
         const float z=c.scale>0?c.scale:model->scale;
-        const float input[]={z,c.heading,c.pitch};
+        const float input[]={z,c.heading,c.pitch,c.roll};
         if(!basis_ready||memcmp(input,orientation,sizeof input)){
             const float co=cosf(c.heading)*z,si=sinf(c.heading)*z;
             const float a=sinf(c.pitch),b=cosf(c.pitch);
             const float axes[]={co,0,-si,0,a*si,b*z,a*co,0,b*si,-a*z,b*co,0};
             memcpy(world,axes,sizeof axes);world[15]=1;
+            if(c.roll){
+                const float cr=cosf(c.roll),sr=sinf(c.roll);
+                for(int k=0;k<3;k++){
+                    world[k]=cr*axes[k]+sr*axes[k+4];
+                    world[k+4]=cr*axes[k+4]-sr*axes[k];
+                }
+            }
             memcpy(orientation,input,sizeof input);basis_ready=true;
         }
         memcpy(world+12,c.pos,12);
@@ -274,18 +282,16 @@ void dress(CostumeLayer *layers,const Player &p,const ActorInfo &info,const Cost
     if((unsigned)info.race<11&&look.face<4)replace(layers[7],wardrobe::face[info.race][info.sex!=0][look.face]);
 }
 #include "cape_fit.inc"
-void draw(const ActorInfo *info,Player *p,const Place &place,const float *mount,unsigned tint,const CostumeLayer *outfit=nullptr,float pitch=0,unsigned body=0,const uint32_t *paint=nullptr,unsigned rule=0,const BodyStyle *style=nullptr,unsigned emissive=0){
+void draw(const ActorInfo *info,Player *p,const Place &place,const float *mount,unsigned tint,const CostumeLayer *outfit=nullptr,float pitch=0,unsigned body=0,const uint32_t *paint=nullptr,unsigned rule=0,const BodyStyle *style=nullptr,unsigned emissive=0,const float *owner=nullptr){
     const Mesh *m=media_mesh(MEDIA_ACTOR,info->offset,info->bytes);
     if(!m)return;
     float size=0;for(int i=0;i<3;i++)size=fmaxf(size,info->high[i]-info->low[i]);
-    Draw d{MEDIA_ACTOR,m,&place,p?p->skeleton:nullptr,p?(int)p->head->bones:0,mount,tint,outfit,level(*info,place.pos),pitch,body,.02f*size,info->offset,p?p->pose_slot:0,nullptr,nullptr,0,paint,0,style,emissive};
+    Draw d{MEDIA_ACTOR,m,&place,p?p->skeleton:nullptr,p?(int)p->head->bones:0,mount,tint,outfit,level(*info,place.pos),pitch,body,.02f*size,info->offset,p?p->pose_slot:0,nullptr,nullptr,0,paint,0,style,emissive,owner,info->bytes};
+    if(p&&!mount&&place.scale>0)d.basis=p->world;
     if(paint&&rule)d.pet_rule=pet_clothing_rule(m);
     pose_bounds::Box box{};
     if(field_view){
-        // The unmounted animated body uses the player's exact basis.
-        // Flocks, mounted equipment and nonpositive scales use their own.
-        const float *basis=p&&!mount&&place.scale>0?p->world:nullptr;
-        if(pose_bounds::bounds(box,info,d,basis)){
+        if(pose_bounds::bounds(box,info,d,d.basis)){
             if(!field_view->box(box.lo,box.hi,.03f))return;
             if(media_occluded(box.lo,box.hi))return;
             if(d.pose&&m->skinned){d.low=box.lo;d.high=box.hi;}
@@ -390,7 +396,7 @@ extern "C" void actors_submit(const Creature *who){
             Draw cape{};
             cape.kind=MEDIA_ACTOR;cape.mesh=mesh;cape.place=&base;cape.pose=p->skeleton;
             cape.bones=p->head->bones;cape.tint=0xffffffff;cape.pitch=c.pitch;
-            cape.geometry_offset=0xff000000u+c.cape;
+            cape.geometry_offset=0xff000000u+c.cape;cape.basis=p->world;
             draw_model(&cape);
         }
     }
@@ -422,14 +428,14 @@ extern "C" void actors_submit(const Creature *who){
                     glow.part[0].rects=0;break;
                 }
             }
-            draw(orb,nullptr,base,mount,0xffffffffu,nullptr,c.pitch,0,nullptr,0,&glow);
+            draw(orb,nullptr,base,mount,0xffffffffu,nullptr,c.pitch,0,nullptr,0,&glow,0,p->world);
         }
     }
     if(visible&&helmet&&node<p->head->bones){
         CostumeLayer helm[19]{};helm[0].entry=-2;
         replace(helm[0],0,c.look.dyes[5]);
         if(c.details){memcpy(helm[0].trim,c.details->trims[5],4);illuminate(helm[0],c.details->aura[5]);}
-        draw(helmet,nullptr,base,&p->skeleton[node].model.m[0][0],0xffffffffu,helm,c.pitch);
+        draw(helmet,nullptr,base,&p->skeleton[node].model.m[0][0],0xffffffffu,helm,c.pitch,0,nullptr,0,nullptr,0,p->world);
     }
     if(!p->head->items)return;
     for(unsigned i=0;i<6;i++){
@@ -447,7 +453,7 @@ extern "C" void actors_submit(const Creature *who){
             glow=shell(auras[hand]);
             if(!glow)glow=shell(auras[hand+2]);
         }
-        draw(item,nullptr,base,&p->skeleton[bone].model.m[0][0],color,nullptr,c.pitch,glow);
+        draw(item,nullptr,base,&p->skeleton[bone].model.m[0][0],color,nullptr,c.pitch,glow,nullptr,0,nullptr,0,p->world);
     }
 }
 

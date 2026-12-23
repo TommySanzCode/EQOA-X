@@ -53,6 +53,9 @@ func xboxRepairContent(db *sql.DB) error {
 		{"paladin-lines-1", xboxPaladin},
 		{"dry-banks-1", xboxDryBanks},
 		{"sign-labels-1", xboxSignLabels},
+		{"town-shops-1", xboxTownShops},
+		{"first-aid-1", xboxFirstAid},
+		{"pet-templates-1", xboxPetTemplates},
 	} {
 		r, err := tx.Exec("INSERT OR IGNORE INTO xbox_content_updates(revision) VALUES(?)", patch.revision)
 		if err != nil {
@@ -73,6 +76,58 @@ func xboxRepairContent(db *sql.DB) error {
 	if err = tx.Commit(); err == nil && len(installed) > 0 {
 		log.Printf("Xbox: installed community content repairs %v", installed)
 	}
+	return err
+}
+
+// A hidden Vigilant Spirit cannot be copied when its owners spawn. A
+// regular Decaying Servant also doubles as a template. Use the existing
+// summon-only models instead, keeping those two public placements untouched.
+// The engine applies the owner's level offset and floor after copying.
+func xboxPetTemplates(tx *sql.Tx) error {
+	var available int
+	if err := tx.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('npcpets','npcspawnonly')").Scan(&available); err != nil || available < 2 {
+		return err
+	}
+	_, err := tx.Exec(`UPDATE npcpets
+    SET template_row=CASE template_row WHEN 109126 THEN 103059 ELSE 109132 END
+    WHERE count=1 AND (
+       (template_row=109126 AND pet='vigilant spirit' AND source='creaturepets-1125' AND
+        ((owner='gertrude' AND level_offset=-5) OR (owner='tae ew hierophant' AND level_offset=-3))
+        AND EXISTS(SELECT 1 FROM npchidden WHERE npc_row=109126 AND note LIKE 'shard sync 2026-11-29%'))
+       OR (template_row=102585 AND owner='blasphemer' AND pet='decaying servant'
+           AND level_offset=-3 AND source='petition 5687'
+           AND NOT EXISTS(SELECT 1 FROM npcspawnonly WHERE name IN ('#102585','decaying servant'))
+           AND NOT EXISTS(SELECT 1 FROM npchidden WHERE npc_row=102585)))
+    AND EXISTS(SELECT 1 FROM npcs a JOIN npcs b ON b.id=CASE a.id WHEN 109126 THEN 103059 ELSE 109132 END
+         JOIN npcspawnonly u ON u.name='#'||b.id
+         WHERE a.id=npcpets.template_row AND lower(a.npc_name)=npcpets.pet AND lower(b.npc_name)=npcpets.pet
+           AND a.world=0 AND b.world=0 AND a.size=1 AND b.size=1 AND a.npc_type=0 AND b.npc_type=0
+           AND a.modelid=b.modelid AND b.modelid=CASE a.id WHEN 109126 THEN 821616986 ELSE 465275275 END
+           AND a.primary_weapon=0 AND b.primary_weapon=0 AND a.secondary_weapon=0 AND b.secondary_weapon=0
+           AND a.shield=0 AND b.shield=0 AND a.robe_style=b.robe_style
+           AND NOT EXISTS(SELECT 1 FROM npchidden WHERE npc_row=b.id))`)
+	return err
+}
+
+// The Frontiers guide lists First Aid I as a small friendly heal. The two
+// community seeds give it the placeholder "CM: A spell." and no effect.
+// The amount is inferred from all four following ranks (10 HP per level).
+// Use their heal visual only when the stock progression is intact. A custom
+// effect, including an intentionally empty one, takes precedence.
+func xboxFirstAid(tx *sql.Tx) error {
+	_, err := tx.Exec(`INSERT INTO spelleffect(spellid,line,fxdict,source,effects)
+    SELECT p.spellid,'Target, Increase Hitpoints by 40',next.fxdict,
+           'EQOA-X inferred First Aid I from ranks 2-5, 10 HP per required level',
+           '{"v":1,"scope":"target","target_type":"Friendly","harmful":false,"stack":0,"level":4,"min_level":1,"req_equipment":"Any","sheet_type":"Dmg/Heal","effects":[{"type":"Dmg/Heal","kind":"hp","amount":40}]}'
+    FROM spellpattern p JOIN spelleffect next ON next.spellid=901800
+    WHERE p.spellid=901780 AND p.spellname='First Aid 1' AND p.spelldesc='CM: A spell.'
+      AND p.abilitylvl=4 AND p.power=4 AND p.casttime=10 AND p.recast=15 AND p.scope=1
+      AND NOT EXISTS (SELECT 1 FROM spelleffect WHERE spellid=p.spellid)
+      AND next.fxdict=3266773242
+      AND 4=(SELECT count(*) FROM spellpattern q JOIN spelleffect e USING(spellid)
+             WHERE (q.spellid,q.abilitylvl,q.spellname) IN
+             ((901800,12,'First Aid 2'),(901802,24,'First Aid 3'),(901825,39,'First Aid 4'),(901831,55,'First Aid 5'))
+             AND e.fxdict=next.fxdict AND e.line='Target, Increase Hitpoints by '||(q.abilitylvl*10))`)
 	return err
 }
 

@@ -9,6 +9,8 @@ from check_particles14l import OLD, part, STUB, SRC, DATA, PBKIT
 TRACE=r'''
 #include <math.h>
 #include "near_clip.h"
+#include "sprite_bounds.h"
+static SpriteBounds sprite_bounds;
 _Static_assert(sizeof(Vertex)==36 && sizeof(Special)==256,"ABI");
 static float m_view[16],near_plane=.125f;
 static unsigned scene_stats[17],frame_index_words[768],gpu_next,vertex_limit=151;
@@ -82,6 +84,8 @@ static void compare(const Surface *s,unsigned size){
             (legacy?oldfans:fans)(kind,s,fan_mode==1?fog:NULL,fan_mode==2?trails:NULL,size);
         }else (legacy?indexed:draw_quads)(kind,s,cards,size,z);
         field_flush();
+        // With no renderable particles the new path has no GPU state to bind.
+        if(!legacy&&!fan_mode&&!used)active=0;
         CHECK(binds==active&&issued==(!fan_mode&&active));
         if(!legacy){
             CHECK(cursor==used&&gpu_next==150&&starts==active&&ends==active);

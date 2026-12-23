@@ -23,10 +23,25 @@ def recipes(source,target):
             if Path(file).name!=file or not file.endswith(".json"): raise ValueError("Invalid recipe path")
             shutil.copyfile(src/file,dst/file)
 
+def art_files():
+    for name in ("axe", "build", "fittings", "inlay", "knight", "mesh", "records", "regalia", "rimefang", "robe"):
+        yield Path("art/icetomb")/(name+".py")
+    for name in ("blue-queen", "fins", "robe-sites"):
+        yield Path("art/icetomb")/(name+".json")
+    yield Path("cutscenes/lady/recipe.json")
+    yield Path("icetomb_loot.json")
+
 def tools(source,go,env,target,bake=False):
     target.mkdir(exist_ok=True,parents=True)
     recipes(source,target)
-    for name in (["worldbuild","groundbake"] if bake else ["worldbuild"]):
+    if not bake:
+        # The converter rebuilds the community models from the operator's
+        # disc. Keep the module layout expected by the upstream art recipes.
+        for rel in art_files():
+            dst=target/"recipes/models"/rel
+            dst.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(source/"tools"/rel,dst)
+    for name in (["worldbuild","groundbake"] if bake else ["worldbuild","icetombart"]):
         subprocess.run([go,"build","-mod=readonly","-trimpath","-buildvcs=false","-ldflags=-s -w",
                         "-o",target/(name+EXE),"./cmd/"+name],cwd=source,env=env,check=True)
 
@@ -35,6 +50,20 @@ def run(*args):
     p=subprocess.run(args,capture_output=True,creationflags=flags,env=dict(os.environ,GOMEMLIMIT="3GiB"))
     if p.returncode:
         raise RuntimeError(Path(args[0]).stem+" failed. "+(p.stderr or p.stdout)[-700:].decode(errors="replace"))
+
+def build_models(payload,iso,out):
+    """Return a private, temporary CSF. No generated record ships with the tools."""
+    import sys
+    recipes=payload/"recipes/models/art/icetomb"
+    raid=out/"raid.csf"
+    ramp=out/"ramp.csf"
+    final=out/"dungeon-art.csf"
+    run(sys.executable,"-B",recipes/"build.py","--iso",iso,"--regalia","--out",raid)
+    run(payload/("icetombart"+EXE),"-iso",iso,"-base",raid,"-out",ramp)
+    run(sys.executable,"-B",recipes/"rimefang.py",ramp,final)
+    # zlib's encoded output may differ between builds. Verify the decoded
+    # geometry and textures in iso_world.verify after actor conversion.
+    return final
 
 def compose(payload,iso,out,log=print,bake=False):
     out=Path(out)

@@ -46,6 +46,64 @@ struct Cover {
 // Assemble adjacent triangles only when two raw positions match exactly.
 // The sides opposite the shared edge form a safe subset of the two faces.
 struct Face {Projected q[3];const float *v[3];float area;};
+inline bool solid(const Mesh *m,const Surface &s){
+    return !s.layer&&!s.alpha&&!s.blend&&(s.lod==255||!s.lod)&&s.bytes&&
+           s.first<=m->indices&&s.indices<=m->indices-s.first;
+}
+// Room meshes also contain mountains, floors, water and fine decoration.
+// Keep only large opaque faces with substantial vertical area. Cache index
+// offsets, never geometry pointers or projected coordinates. Partial lists
+// only reduce the number of possible occluders.
+struct WallList {
+    static constexpr unsigned capacity=48;
+    unsigned at,bytes,count;
+    uint16_t index[capacity];
+    void filter(const Mesh *m){
+        const auto *ix=mesh_indices(m);
+        count=0;
+        for(unsigned j=0;j<m->passes;j++){
+            const auto &s=surfaces(m)[j];
+            if(!solid(m,s))continue;
+            for(unsigned k=s.first;k+2<s.first+s.indices;k+=3){
+                if(ix[k]>=m->vertices||ix[k+1]>=m->vertices||ix[k+2]>=m->vertices)continue;
+                const float *a=packed_at(m,ix[k])->p,*b=packed_at(m,ix[k+1])->p,*c=packed_at(m,ix[k+2])->p;
+                const float x=(b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]);
+                const float z=(b[2]-a[2])*(c[1]-a[1])-(c[2]-a[2])*(b[1]-a[1]);
+                if(x*x+z*z<64.f*64.f)continue;
+                index[count++]=uint16_t(k);
+                if(count==capacity)return;
+            }
+        }
+    }
+};
+struct WallCache {
+    WallList entries[32][4];
+    unsigned char next[32];
+    unsigned scan,project;
+    void reset(){
+        for(auto &bucket:entries)for(auto &list:bucket)list.bytes=0;
+        for(auto &n:next)n=0;
+    }
+    void begin(){scan=3*4096;project=512;}
+    const WallList *find(const Mesh *m,unsigned at,unsigned bytes){
+        if(!project||!m||!bytes||m->skinned||!m->passes||m->indices>65535)return nullptr;
+        const unsigned key=((at>>2)*2654435761u)>>27;
+        WallList *slot=nullptr;
+        for(auto &list:entries[key]){
+            if(list.bytes==bytes&&list.at==at){slot=&list;break;}
+        }
+        if(!slot){
+            if(m->indices>scan)return nullptr;
+            scan-=m->indices;
+            slot=&entries[key][next[key]++&3];
+            slot->at=at;slot->bytes=bytes;slot->filter(m);
+        }
+        if(!slot->count||slot->count>project)return nullptr;
+        project-=slot->count;
+        return slot;
+    }
+};
+static_assert(sizeof(WallCache)<14*1024);
 struct Map {
     static constexpr unsigned capacity=96;
     Cover masks[capacity];
@@ -62,8 +120,10 @@ struct Map {
     float proj[16];
     unsigned count,smallest;
     bool enabled;
+    bool using_wall=false;
+    float closest=1e9f;
     void reset(const float *m,bool use){
-        enabled=use;count=smallest=valid_cells=0;
+        enabled=use;using_wall=false;closest=1e9f;count=smallest=valid_cells=0;
         for(unsigned j=0;j<16;j++)proj[j]=m[j];
     }
     Projected project(float x,float y,float z)const{
@@ -96,7 +156,17 @@ struct Map {
     }
     bool hidden(const float *lo,const float *hi)const{
         if(!count)return false;
-        Extent box{1e9f,1e9f,-1e9f,-1e9f,1e9f};
+        // Reject early when even the nearest mask cannot cover the
+        // entire box. The retained minimum may only become too small
+        // after a replacement, which falls back to the full test.
+        const float near_z=(proj[3]<0?hi[0]:lo[0])*proj[3]+(proj[7]<0?hi[1]:lo[1])*proj[7]+
+                           (proj[11]<0?hi[2]:lo[2])*proj[11]+proj[15];
+        if(near_z<=closest+.125f)return false;
+        Extent box;
+        return bounds(lo,hi,box)&&hidden(box);
+    }
+    bool bounds(const float *lo,const float *hi,Extent &box)const{
+        box={1e9f,1e9f,-1e9f,-1e9f,1e9f};
         for(unsigned k=0;k<8;k++){
             Projected p=project(k&1?hi[0]:lo[0],k&2?hi[1]:lo[1],k&4?hi[2]:lo[2]);
             if(!(p.z>1))return false;
@@ -111,7 +181,9 @@ struct Map {
         if(box.x1>321)box.x1=321;
         if(box.y0<-241)box.y0=-241;
         if(box.y1>241)box.y1=241;
-        if(box.x0>box.x1||box.y0>box.y1)return false;
+        return box.x0<=box.x1&&box.y0<=box.y1;
+    }
+    bool hidden(const Extent &box)const{
         if(count<12){
             for(unsigned k=0;k<count;k++)if(masks[k].hides(box))return true;
             return false;
@@ -129,7 +201,11 @@ struct Map {
         }
         return false;
     }
-    void keep(const Cover &c){
+    void keep(Cover c){
+        // The near neighbourhood supplies blockers for floor contacts,
+        // shadows and aiming. New room masks affect distant draws only.
+        if(using_wall&&c.far_z<66.f)c.far_z=66.f;
+        if(c.far_z<closest)closest=c.far_z;
         valid_cells=0;
         if(count<capacity){
             masks[count]=c;
@@ -196,8 +272,9 @@ struct Map {
         f.area=side(f.q[0],f.q[1],f.q[2]);
         if(f.area>4096.f)join(f,prev,6.f);
     }
-    void add(const Place &p,const Mesh *m,float sine,float cosine){
-        if(!enabled||!m||m->skinned)return;
+    void add(const Place &p,const Mesh *m,float sine,float cosine,const WallList *walls=nullptr){
+        if(!enabled||!m||m->skinned||!m->passes)return;
+        using_wall=walls!=nullptr;
         float scale=p.scale>0?p.scale:1;
         // Only 16 bits are needed for the index. On serial wrap,
         // invalidate tags before a previous object can match again.
@@ -207,12 +284,14 @@ struct Map {
         }
         unsigned generation=++serial<<16;
         const auto *ix=mesh_indices(m);
-        for(unsigned j=0;j<m->passes;j++){
+        const unsigned groups=walls?1:m->passes;
+        for(unsigned j=0;j<groups;j++){
             const auto &s=surfaces(m)[j];
-            if(s.layer||s.alpha||s.blend||(s.lod!=255&&s.lod)||!s.bytes||
-               s.first>m->indices||s.indices>m->indices-s.first)continue;
+            if(!walls&&!solid(m,s))continue;
             Face prev{};
-            for(unsigned k=s.first;k+2<s.first+s.indices;k+=3){
+            const unsigned n=walls?walls->count:s.indices/3;
+            for(unsigned t=0;t<n;t++){
+                const unsigned k=walls?walls->index[t]:s.first+3*t;
                 Face f;
                 if(ix[k]>=m->vertices||ix[k+1]>=m->vertices||ix[k+2]>=m->vertices)continue;
                 for(unsigned i=0;i<3;i++){

@@ -9,6 +9,10 @@ mod waypoint;
 // FIELD_RULES only; never include them in the host's auction/banking state.
 const MAP_SHORTCUT:u32=1<<31;
 const MAP_LOCKED:u32=1<<30;
+const ROTATION_LOCKED:u32=1<<28;
+const QUICK_GEMS:u32=1<<27;
+const QOL_AUTO_CAST:u32=1<<9;
+const QOL_SPELL_BARS:u32=1<<11;
 // Go handlers/vanillaui.go: a classic UI suppresses the quest helper,
 // while an OG-character lock also prohibits the player's local map.
 const QOL_QUEST_HELPER:u32=1<<1;
@@ -20,13 +24,20 @@ impl Default for MapSettings{
 }
 impl MapSettings{
     pub fn flags(self,qol_off:u32)->u32{
-        if qol_off&QOL_LOCKED!=0{MAP_LOCKED}else if self.shortcut{MAP_SHORTCUT}else{0}
+        if qol_off&QOL_LOCKED!=0{return MAP_LOCKED|ROTATION_LOCKED;}
+        let mut flags=if self.shortcut{MAP_SHORTCUT}else{0};
+        if qol_off&QOL_AUTO_CAST!=0{flags|=ROTATION_LOCKED;}
+        if qol_off&QOL_SPELL_BARS==0{flags|=QUICK_GEMS;}
+        flags
     }
     pub fn field(self,world:u32,qol_off:u32)->u32{
-        (world&!(MAP_SHORTCUT|MAP_LOCKED))|self.flags(qol_off)
+        (world&!(MAP_SHORTCUT|MAP_LOCKED|ROTATION_LOCKED|QUICK_GEMS))|self.flags(qol_off)
+    }
+    fn tracker(self,qol_off:u32)->bool{
+        qol_off&(QOL_QUEST_HELPER|QOL_LOCKED)==0
     }
     fn pins(self,offered:bool,qol_off:u32)->bool{
-        self.markers&&offered&&qol_off&(QOL_QUEST_HELPER|QOL_LOCKED)==0
+        self.markers&&offered&&self.tracker(qol_off)
     }
 }
 
@@ -44,6 +55,8 @@ pub(super) fn group(out:&mut TcpStream,line:&str,names:&[String],ids:&[u32])->io
 #[derive(Default)]
 pub(super) struct Guide{
     pub stamp:u32,
+    pub services:bool,
+    vendors:Vec<u8>,
     next:Option<Instant>,filter:u8,hidden:bool,
     progress:Option<Vec<u8>>,pins:Option<Vec<u8>>,
     removing:Option<(u32,Instant)>
@@ -53,6 +66,12 @@ impl Guide{
         if b.len()<8{return}
         let op=num(b,0);let n=num(b,4);
         match op{
+            // Opt-in only. Hosts from before this request ignore it and
+            // the console can still use visible names and NPC flags.
+            2 if b.len()==8&&matches!(n,0x58421500|0x58421501)=>{
+                self.services=n&1!=0&&s.qol_off&QOL_LOCKED==0;
+                if !self.services{self.vendors.clear();}
+            }
             0 if b.len()==8&&matches!(n,0|1|2|4|8|16|32|255)=>{
                 self.hidden=n==255;
                 self.filter=if self.hidden{0}else{n as u8};
@@ -69,10 +88,17 @@ impl Guide{
             _=>{}
         }
     }
+    pub fn spell_shops(&mut self,out:&mut TcpStream,rows:Vec<u8>)->io::Result<()>{
+        if self.services&&self.vendors!=rows{
+            packet(out,231,&rows)?;
+            self.vendors=rows;
+        }
+        Ok(())
+    }
     pub fn write(&mut self,s:&mut Session,out:&mut TcpStream,world:u32,origin:[f32;3],map:MapSettings)->io::Result<()>{
         if self.next.is_some_and(|at|at>Instant::now()){return Ok(())}
         self.next=Some(Instant::now()+Duration::from_millis(500));
-        s.agree_quest_progress(true);
+        s.agree_quest_progress(map.tracker(s.qol_off));
         let offered=map.pins(s.quest_marks_offer,s.qol_off);
         let want=offered&&!self.hidden;
         // An unoffered feed or revoked permission must clear both the
@@ -122,17 +148,24 @@ mod tests{
     #[test]
     fn xbox_map_rules_do_not_change_other_world_features(){
         let plain=MapSettings::default();
-        assert_eq!(plain.field(27,0),27);
+        assert_eq!(plain.field(27,0),27|QUICK_GEMS);
+        assert_eq!(plain.field(27|QUICK_GEMS,0xfff),27|ROTATION_LOCKED);
+        assert_eq!(plain.field(27,QOL_AUTO_CAST),27|ROTATION_LOCKED|QUICK_GEMS);
+        assert_eq!(plain.field(27,QOL_SPELL_BARS),27);
+        assert_eq!(plain.field(27|ROTATION_LOCKED,0),27|QUICK_GEMS);
         assert!(!plain.pins(false,0));
         assert!(plain.pins(true,0));
         let mut on=MapSettings{shortcut:true,markers:true};
-        assert_eq!(on.field(27,0),27|MAP_SHORTCUT);
+        assert_eq!(on.field(27,0),27|MAP_SHORTCUT|QUICK_GEMS);
         assert!(on.pins(true,1<<15)); // unrelated group-only follow restriction
         assert!(!on.pins(true,QOL_QUEST_HELPER));
+        assert!(!on.tracker(QOL_QUEST_HELPER));
+        assert!(!on.tracker(QOL_LOCKED));
         assert!(!on.pins(true,QOL_LOCKED));
-        assert_eq!(on.field(27,QOL_LOCKED),27|MAP_LOCKED);
+        assert_eq!(on.field(27,QOL_LOCKED),27|MAP_LOCKED|ROTATION_LOCKED);
         on.markers=false;
+        assert!(on.tracker(0));
         assert!(!on.pins(true,0));
-        assert_eq!(on.field(27,0),27|MAP_SHORTCUT);
+        assert_eq!(on.field(27,0),27|MAP_SHORTCUT|QUICK_GEMS);
     }
 }

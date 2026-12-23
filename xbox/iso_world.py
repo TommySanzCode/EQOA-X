@@ -65,7 +65,7 @@ def verify(root: Path) -> dict[str, str]:
     return reference
 
 
-def build(root: Path, *, masks: Path | None = None) -> dict[str, str]:
+def build(root: Path, *, iso: Path, masks: Path | None = None) -> dict[str, str]:
     """Run from a staged checkout. The Rust programs use paths relative to root."""
     root = root.resolve(strict=True)
     xbox = root / "xbox"
@@ -92,7 +92,11 @@ def build(root: Path, *, masks: Path | None = None) -> dict[str, str]:
             print(f"Converting game data ({name})", flush=True)
             # The foliage program also emits independent test matrices.
             # Keep those temporary and install only its three runtime streams.
-            if name == "flora":
+            if name == "actors":
+                import extra_worlds
+                local_art = extra_worlds.build_models(tools[name].parent, iso, scratch)
+                run(tools[name], "extracted", local_art)
+            elif name == "flora":
                 run(tools[name], "extracted", scratch)
                 for world in range(6):
                     for suffix in ("flr", "geo", "tex"):

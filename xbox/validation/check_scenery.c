@@ -214,6 +214,47 @@ static struct {Mesh mesh;PackedVertex raw[N];Surface passes[2];uint16_t ix[I];} 
 static Place positions[250];
 static float matrices[250][16];
 static Draw draw;
+#if __has_include("clip_sides.h")
+static void verify_side_rejection(void){
+    static struct {Mesh mesh;PackedVertex raw[102];Surface pass[2];uint16_t ix[102];} sample;
+    sample.mesh=(Mesh){102,102,2,0};
+    sample.pass[0]=(Surface){.first=0,.indices=96,.uv={1,0,0,1,0,0}};
+    sample.pass[1]=(Surface){.first=96,.indices=6,.uv={1,0,0,1,0,0}};
+    lighting.lights=0;
+    Place place={.scale=1};
+    Draw model_draw={.kind=MEDIA_WORLD,.mesh=&sample.mesh,.place=&place,.tint=0xffffffff};
+    RwlFrame frame={0};
+    frame.combined[0]=frame.combined[5]=frame.combined[11]=1;
+    for(unsigned k=0;k<102;k++){
+        sample.ix[k]=k;
+        PackedVertex *v=sample.raw+k;
+        v->p[0]=(k<96?0:50)+(k%3==0?-.25f:.25f);
+        // Include triangles that occupy only the upper 16-line margin.
+        v->p[1]=k<96?10.1f+(k%3==2?.5f:0):0;
+        v->p[2]=10;v->n[1]=127;
+    }
+    for(unsigned crossing=0;crossing<2;crossing++){
+        clear_scenery();
+        if(crossing)sample.raw[0].p[2]=-1;
+        for(unsigned visit=0;visit<4;visit++){
+            const float offsets[]={0,-50,110,0};
+            const unsigned expected[]={96+3*crossing,6,0,96+3*crossing};
+            frame.combined[12]=offsets[visit];
+            start_world_groups(&frame);
+            writes=materials=0;
+            gpu_next=stream_first(sizeof(LitVertex));
+            assert(draw_scenery(&model_draw,NULL));
+            video_world_done();
+            assert(writes==expected[visit]&&materials==(writes!=0));
+            for(unsigned j=0;j<writes;j++)
+                assert((buffer[data[j]].pos[0]>30)==(visit==1));
+        }
+    }
+    clear_scenery();
+    schedule.enabled=0;
+    puts("PASS offscreen materials, shared-side triangle rejection, both paths and overscan.");
+}
+#endif
 static unsigned tested;
 static void verify(unsigned n){
     const Place *o=draw.place=positions+n;
@@ -318,6 +359,9 @@ static void verify_stream(void){
 #include "check_edges.inc"
 #include "check_crossing.inc"
 #include "check_groups.inc"
+#ifdef TEST_DRAW_RUNS
+#include "check_runs.inc"
+#endif
 #ifdef CHECK_QUEUE_LIFETIME
 #include "check_indices.inc"
 #endif
@@ -412,5 +456,11 @@ int main(int argc,char **argv){
     model.ix[1]=N;
     assert(!draw_scenery(&draw,matrices[12]));
     printf("%u vertex references matched, %u cache generations, %u buffer wraps. Low memory, near plane, animated and shared UV tests passed.\n",tested,generation,flushes);
+#if __has_include("clip_sides.h")
+    verify_side_rejection();
+#endif
+#ifdef TEST_DRAW_RUNS
+    verify_draw_runs();
+#endif
     free(fixed_data);
 }

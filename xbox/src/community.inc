@@ -108,6 +108,7 @@ constexpr const char *pages[]={"Xbox Community","Gear Comparison","Chat Item Lin
     "Mail Attachments","Board of Memories","Mercenaries","Dye and Grooming","Account Options",
     "Race Options","Report a Crash","Auto-Cast","Server Features","Player Details","Mercenary Options","Review","Mercenary"};
 bool offered(unsigned k){
+    if(k==20)return s.retail_caps&&!(s.live_flags&(field_hud::rotation_locked|field_hud::map_locked));
     if(k==11)return s.extras&4096;
     if(k==14)return s.extras&16384;
     if(k>=15&&k<=19)return s.extras&(1u<<k);
@@ -117,6 +118,7 @@ void reset(){
     restore_directory=false;duration_filter=0;picker={};review={};greeted=false;by_expiry=include_stats=false;form_notice=0;armed=0;confirm_code=0;waiting=false;focus_id=none;
 }
 void tick(bool valid){
+    if(!offered(20))armed=0;
     if(!s.retail_caps)return;
     if(!greeted)greeted=send(15,0x58421404,0x58421405,0x58421406,"14i");
     if(!(s.extras&(1u<<26)))form_notice=0;
@@ -124,7 +126,7 @@ void tick(bool valid){
         form_notice=1;hint("Board registration ready. Open Community, then Board of Memories.");
     }
     if(!valid||s.dead){armed=0;return;}
-    if(!armed||s.intro.count||!g.attack||l.page!=Page::play||g.aim.manual||g.initial||g.pressed||
+    if(!armed||s.intro.serial||!g.attack||l.page!=Page::play||g.aim.manual||g.initial||g.pressed||
         g.tick-last_try<1500||active_cast()||g.body_state!=2||s.max_power<=0)return;
     auto *e=find(g.target);
     if(!e||!e->hp||e->gait==14||(e->role==2||e->role==3)||!targetable(*e)||(e->flags&128))return;
@@ -246,6 +248,7 @@ void extra_keys(){
         return;
     }
     if(l.which==20){
+        if(!offered(20)){armed=0;hint("Auto-Cast is disabled here.");pop();return;}
         select(5);
         int dx=horizontal();
         if(!l.cursor&&(dx||hit(A)))profile^=1;
@@ -255,6 +258,12 @@ void extra_keys(){
             for(unsigned i=0;i<10;i++)if(auto a=slot(i)){if(a->id==id)pos=count;ids[count++]=a->id;}
             id=hit(X)?0:ids[cycle(pos,dx?dx:1,count)];armed=0;notes::save();
         }else if(l.cursor==4&&hit(A)){
+            if(!armed){
+                bool ready=false;
+                for(unsigned id:notes::data.spell[profile])if(id)for(unsigned i=0;i<10;i++)
+                    if(auto *a=slot(i);a&&a->id==id)ready=true;
+                if(!ready){hint("Choose a memorized ability first.");return;}
+            }
             armed=armed?0:profile+1;rotation=0;last_try=g.tick;
         }
         return;

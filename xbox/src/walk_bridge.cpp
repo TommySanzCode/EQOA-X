@@ -6,6 +6,7 @@
 #include "sky.h"
 #include "eqoa_pad.h"
 #include "projection.hpp"
+#include "display_format.h"
 #include "../room_input_mode3/update.hpp"
 #include "../environment_scene/environment.hpp"
 #include "../movement_commit/static_scene.hpp"
@@ -145,7 +146,11 @@ void init_intermediate(p::Walk& w){
 bool initial(p::Walk& w,r::Camera& c,const float *at,float heading){
     w=p::Walk{};c=r::Camera{};
     init_parms(w);w.set(0xf8,1);w.set(0x180,1);
-    w.setv(0xb0,{at[0],at[1],at[2]});w.setf(0xbc,heading);w.setf(0xfc,at[1]);r::commit(w);
+    w.setv(0xb0,{at[0],at[1],at[2]});w.setf(0xbc,heading);w.setf(0xfc,at[1]);
+    // SetLocation initializes both the yaw and the idle steering target.
+    // A zero target makes a newly arrived character turn north without input.
+    w.setf(0x108,heading);w.setv(0x10c,{0.f,1.f,0.f});
+    r::commit(w);
     init_intermediate(w);
     const auto d=r::orient::update_directions({heading,0,0});if(!d.valid)return false;
     w.setv(0x74,r::move_vector(d.horizontal));w.setv(0x80,r::move_vector(d.side));w.setv(0x8c,r::move_vector(d.forward));w.setv(0x98,r::move_vector(d.vertical));w.set(0x118,0);
@@ -394,7 +399,7 @@ extern "C" void camera_range(RwlFrame *out,unsigned world){
     float z=sky_distance(world,out->camera_origin);
     if(z==out->far_value)return;
     pj::Matrix view,projection,combined;
-    if(!pj::init_projection(projection,55.f,1.4285715f,.1f,z))return;
+    if(!pj::init_projection(projection,55.f,EQOAX_FIELD_ASPECT,.1f,z))return;
     std::memcpy(view.words,out->view,64);
     pj::multiply(combined,view,projection);
     std::memcpy(out->projection,projection.words,64);
@@ -406,7 +411,7 @@ extern "C" void camera_look(RwlFrame *out,const float *eye,const float *d,int po
     const ct::Vec3 pos{eye[0],eye[1],eye[2]},dir{d[0],d[1],d[2]};
     if(!make_view(prefix,pos,dir,axes))return;
     out->near_value=0.1f;out->far_value=900;
-    if(!pj::init_projection(projection,55.0f,portrait?0.75287354f:1.4285715f,out->near_value,out->far_value))return;
+    if(!pj::init_projection(projection,55.0f,portrait?0.75287354f:EQOAX_FIELD_ASPECT,out->near_value,out->far_value))return;
     for(unsigned i=0;i<16;i++)view.words[i]=prefix.words[12+i];
     pj::multiply(combined,view,projection);
     std::memcpy(out->view,view.words,64);std::memcpy(out->projection,projection.words,64);
@@ -505,7 +510,7 @@ extern "C" uint32_t rwl_frame(const RwlPad* pad,uint32_t now_ms,RwlFrame* out){
         const ct::Vec3 origin{v.view_origin.x,v.view_origin.y,v.view_origin.z},direction{v.view_direction.x,v.view_direction.y,v.view_direction.z};
         ct::CameraPrefix prefix;ct::Axes axes;pj::Matrix view,projection,combined;
         const bool axes_ok=make_view(prefix,origin,direction,axes);
-        const bool proj_ok=pj::init_projection(projection,55.0f,1.4285715f,0.1f,v.selected_projection.far_value);
+        const bool proj_ok=pj::init_projection(projection,55.0f,EQOAX_FIELD_ASPECT,0.1f,v.selected_projection.far_value);
         if(axes_ok&&proj_ok){
             for(unsigned i=0;i<16;++i)view.words[i]=prefix.words[0x30/4+i];
             pj::multiply(combined,view,projection);

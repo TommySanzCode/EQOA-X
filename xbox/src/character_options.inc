@@ -1,5 +1,6 @@
 // Per-character gameplay preferences. Keep the console's audio output,
 // vibration and keyboard layout in game.opt, never in a character record.
+#include "map_roles.inc"
 namespace character_options {
 enum Key : unsigned { first,third,counts,palette,contrast,meters,cues,names,
                      npc,player,pet,party,enemy,chat_colors,map_colors,signs,size };
@@ -44,6 +45,7 @@ bool read(unsigned id){
 }
 bool write(unsigned,const FrontLaunch &,const Values &,unsigned char flags=local);
 void enter(){
+    service_map::enter();
     g.options=console;live=Values{{4,4}};local=0;
     if(!notes::data.who||!read(notes::data.who)){
         read(0);

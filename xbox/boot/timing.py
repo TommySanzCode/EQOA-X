@@ -93,7 +93,13 @@ static volatile DWORD pb_vbl_counter=0;''')
     unsigned chunks=0;''')
     main=main.replace('provisional_UI_timer_ms/movie32ms','UI_timer_ms/movie30000_1001')
     movie_unit(work,app,replace)
+    for header in ('native_tv.h','display_format.h'):
+        (work/header).write_bytes((HERE.parent/'src'/header).read_bytes())
     presentation=(app/'presentation.cpp').read_text()
+    presentation=replace(presentation,'#include <hal/video.h>','#include "native_tv.h"')
+    presentation=replace(presentation,'constexpr unsigned width=640, height=480, logical_height=448, viewport_y=16;',
+        'constexpr unsigned width=EQOAX_TV_WIDTH, height=EQOAX_TV_HEIGHT, logical_height=EQOAX_FIELD_LINES, viewport_y=EQOAX_TOP_LINE;')
+    presentation=replace(presentation,'XVideoSetMode(width,height,32,REFRESH_DEFAULT)','eqoax_open_tv()')
     presentation=replace(presentation,'    while(pb_finished()) {',
                          '    frontiers::buffer(address(back));\n    while(pb_finished()) {')
     presentation=replace(presentation,'while(scanout()!=submitted || pb_busy())',

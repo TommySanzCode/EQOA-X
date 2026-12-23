@@ -17,6 +17,12 @@ void sound_placed(unsigned owner,unsigned id,const float *pos,float size);
 void sound_cue(const char *name,float volume,float pan);
 void sound_effect(unsigned owner,unsigned id,const float *pos,float size,unsigned flags,int start);
 void sound_stop_effect(unsigned owner);
+unsigned sound_arena_probe(void);
+void sound_arena_close(void);
+void sound_arena_music(int active);
+int sound_film_step(unsigned now,int start);
+void sound_film_stop(void);
+void sound_film_draw(unsigned *pixels,unsigned stride);
 void sound_close(void);
 #ifdef __cplusplus
 }

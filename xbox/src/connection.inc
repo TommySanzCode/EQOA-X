@@ -1,6 +1,6 @@
 // A controller-accessible status page. The optional report contains no
 // host or account identifiers, input strings, player names, chat, or keys.
-#define FRONTIERS_PREVIEW_REVISION "0.15.0"
+#define FRONTIERS_PREVIEW_REVISION "0.15.1"
 // Preserve the costs of the slowest complete HUD interval, even after
 // a long walk rolls the recent frame history over. No extra timer reads.
 struct MeterCosts {
@@ -58,8 +58,12 @@ struct LiveFps {
         else snprintf(label,sizeof label,"%u FPS",(rate+5)/10);
         since=now;intervals=0;
     }
-    void draw(Canvas &c)const{
+    void draw(Canvas &c,bool fixed,unsigned depth)const{
         // Leave space for the Target legend on the left and chat at x201.
+        char value[16];
+        snprintf(value,sizeof value,"%s %u",fixed?"Fixed":"Auto",depth);
+        c.box(111,343,86,21,0xd00d101b);
+        c.center(344,value,gold,154);
         c.box(111,364,86,23,0xd00d101b);
         c.center(365,label[0]?label:"-- FPS",ivory,154);
     }
@@ -67,14 +71,19 @@ struct LiveFps {
 struct Performance {
     LiveFps meter;
     MeterCosts windows;
+    view_budget::Range range;
     bool show_fps; // Off at launch. Keep a manual toggle across zone changes.
     unsigned start,frames,fps,kib,low;
     frame_history::Window recent;
     frame_history::Summary held;
     bool dirty;
-    void reset_route(){recent.reset();held={};dirty=false;meter={};windows={};}
+    void reset_route(){range.reset();recent.reset();held={};dirty=false;meter={};windows={};}
     void present(bool playing){
-        recent.present(playing,scene_time_ms(),kib,frame_counts,scene_stats[10],scene_stats);
+        const unsigned now=scene_time_ms();
+        if(playing&&recent.playing)
+            range.present(now-recent.last,scene_stats[3]+scene_stats[4]+scene_stats[5]+scene_stats[6]+scene_stats[9],scene_stats[16]);
+        else range.pause();
+        recent.present(playing,now,kib,frame_counts,scene_stats[10],scene_stats);
         const bool prior=meter.active;
         const unsigned span=recent.last-meter.since;
         meter.present(playing,recent.last);
@@ -106,7 +115,7 @@ unsigned others(){
 }
 void save_report(){
     const auto &r=performance.route();
-    char text[2560];
+    char text[2816];
     int n=snprintf(text,sizeof text,
         "Frontiers original Xbox\r\nGraphics revision " FRONTIERS_PREVIEW_REVISION "\r\nLink %08X\r\nHost link %08X\r\n"
         "In world %d\r\nWorld %u\r\nOnline %u of %u\r\nNearby players %u\r\nActors %u\r\n"
@@ -142,6 +151,15 @@ void save_report(){
         int extra=performance.windows.format(text+n,sizeof text-n);
         if(extra>0&&unsigned(extra)<sizeof text-n)n+=extra;
     }
+    if(n>0&&unsigned(n)<sizeof text){
+        const auto &range=performance.range;
+        int extra=snprintf(text+n,sizeof text-n,
+            "\r\nRender distance   %s   Current %u   Original %u\r\n"
+            "Lowest limited distance %u   Limited play ms %u   Reductions %u   Arrival estimate KiB %u\r\n",
+            range.fixed?"fixed":"automatic",unsigned(range.shown),unsigned(range.native),
+            unsigned(range.lowest),range.limited_ms,range.steps,range.entry_bytes/1024);
+        if(extra>0&&unsigned(extra)<sizeof text-n)n+=extra;
+    }
     bool wrote=n>0&&unsigned(n)<sizeof text&&save_set("SESSION.TXT",text,n);
     hint(wrote?"Saved UDATA / EQOAFX / SESSION.TXT":"Could not save the connection report.");
 }
@@ -153,7 +171,7 @@ void draw_connection(Canvas &c){
     unsigned nearby=others();
     snprintf(text,sizeof text,"%u / %u signed in       %u player%s nearby",s.host.online,s.host.limit,nearby,nearby==1?"":"s");
     c.text(96,122,text,ivory);
-    snprintf(text,sizeof text,"World %u     %u nearby actors     Build " FRONTIERS_PREVIEW_REVISION,s.player.world,s.entity_count);
+    snprintf(text,sizeof text,"World %u   %u nearby actors   Build " FRONTIERS_PREVIEW_REVISION,s.player.world,s.entity_count);
     c.text(96,148,text,sea);
     if(s.last_ping&&g.tick-s.last_ping<15000)snprintf(text,sizeof text,"Round trip  %u ms",s.latency);
     else snprintf(text,sizeof text,"Waiting for round trip time...");
@@ -172,7 +190,9 @@ void draw_connection(Canvas &c){
         snprintf(text,sizeof text,"99%%  %u ms    Worst  %u ms    Stalls  %u",r.p99,r.worst,r.stalls);
         c.text(96,307,text,r.stalls?gold:ivory);
     }
-    c.prompt(330,s.retail_caps?"X  Local report    Y  Community":"X  Save a local report",sand);
+    snprintf(text,sizeof text,"Black  Range %s %u    X  Report%s",performance.range.fixed?"fixed":"auto",
+             unsigned(performance.range.shown),s.retail_caps?"    Y  Community":"");
+    c.prompt(330,text,sand);
     c.prompt(362,!performance.show_fps?"White  Show FPS     A  Camp     B  Back":
                                       "White  Hide FPS     A  Camp     B  Back",gold);
 }

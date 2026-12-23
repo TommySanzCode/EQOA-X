@@ -186,7 +186,7 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         s.pack_quote=s.stock_quote=0;
         s.shop_dismissed=false;
         s.attacking=s.rooted=s.dead=s.store_kind=s.warp=s.choice_count=0;
-        select_state(&s,~0u,0);s.member_changed=false;s.player_flag=0;s.field_caps=s.retail_caps=false;s.tracked[0]=0;s.label_count=s.extras=s.hidden_slots=s.report.serial=0;s.fish={};s.duel={};s.intro={};s.signals={};s.terms={};s.unit_sales=s.live_flags=s.has_sets=s.pack_stamp=s.expansion=0;
+        select_state(&s,~0u,0);s.member_changed=false;s.player_flag=0;s.field_caps=s.retail_caps=false;s.tracked[0]=0;s.label_count=s.extras=s.hidden_slots=s.report.serial=0;s.fish={};s.duel={};s.intro={};s.arena_song=s.arena_ending=0;s.signals={};s.terms={};s.unit_sales=s.live_flags=s.has_sets=s.pack_stamp=s.expansion=0;
         status("Rejoining the world...");break;
     case CREATE_ERROR:{
         if(n!=4)return false;
@@ -345,7 +345,7 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         s.ride={};
         memset(s.recast,0,sizeof s.recast);s.cast_at=s.hit_at=s.local_cast.duration=0;
         memset(s.action_tick,0,sizeof s.action_tick);
-        select_state(&s,~0u,0);s.member_changed=false;s.player_flag=0;s.field_caps=s.retail_caps=false;s.tracked[0]=0;s.label_count=s.extras=s.hidden_slots=s.report.serial=0;s.fish={};s.duel={};s.intro={};s.signals={};s.terms={};s.unit_sales=s.live_flags=s.has_sets=s.pack_stamp=s.expansion=0;
+        select_state(&s,~0u,0);s.member_changed=false;s.player_flag=0;s.field_caps=s.retail_caps=false;s.tracked[0]=0;s.label_count=s.extras=s.hidden_slots=s.report.serial=0;s.fish={};s.duel={};s.intro={};s.arena_song=s.arena_ending=0;s.signals={};s.terms={};s.unit_sales=s.live_flags=s.has_sets=s.pack_stamp=s.expansion=0;
         s.quick={};s.market={};s.life++;s.position_seq++;s.teleport=0;s.stage=id;break;
     case TEAM_STATE:{
         auto &t=s.team;
@@ -733,6 +733,13 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         }
         break;
     }
+    case MAP_VENDORS:{
+        auto &a=s.guide;
+        if(!rows(a.vendor,a.vendors,b,n))return false;
+        for(unsigned i=0;i<a.vendors;i++)
+            if(a.vendor[i].profession>15&&a.vendor[i].profession!=255)return false;
+        break;
+    }
     case QUEST_PINS:{
         static_assert(sizeof(QuestPin)==424);
         auto &guide=s.guide;
@@ -826,6 +833,13 @@ bool decode(unsigned id,const unsigned char *b,unsigned n){
         for(unsigned i=0;i<s.duel.items;i++)s.terms.item[i].name[55]=0;
         break;
     }
+    case ARENA_EVENT:
+        if(n!=8||number(b)>1)return false;
+        if(s.player.world==20&&(s.extras&(1u<<23))){
+            s.arena_song=number(b);
+            if(number(b,4))s.arena_ending=number(b,4);
+        }
+        break;
     case INSTANCE_CAMERA:{
         if(!(s.extras&(1u<<23)))return false;
         if(!n){s.intro={};break;}

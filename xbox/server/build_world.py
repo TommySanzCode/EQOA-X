@@ -148,6 +148,18 @@ def overlay(server, windows):
     target = LOCAL/'xbox_signtext.go'
     target.write_text(body,encoding='utf-8')
     changes[str(source)] = str(target)
+    # The community Harbingers portal structures carry one-percent melee.
+    # Preserve their HP and authored attack multiplier without relaxing the
+    # ordinary creature or GM limits for any other template.
+    source = server/'internal/database/classtemplates.go'
+    body = source.read_text(encoding='utf-8')
+    insert('case t.MeleePct < 10 || t.MeleePct > MaxTemplateMeleePct:',
+           '''case t.MeleePct > MaxTemplateMeleePct || t.MeleePct < 10 &&
+        !(t.Name == "khal portal structure" && t.Class == 0 && t.HPPct == 261 &&
+          t.MeleePct == 1 && t.TakenPct == 100 && len(t.Abilities) == 0):''')
+    target = LOCAL/'xbox_classtemplates.go'
+    target.write_text(body,encoding='utf-8')
+    changes[str(source)] = str(target)
     # Snapshot group size inside the existing LFGSearch lock.
     source = server/'internal/entity/lfg.go'
     changes[str(source.parent/'xbox_visible_name.go')]=str(ROOT/'shared/visible_name.go')

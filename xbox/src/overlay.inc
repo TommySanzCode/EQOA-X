@@ -2,8 +2,8 @@
 // overwriting the active 3D target one glyph at a time is especially costly
 // on xemu. Keep the 640 x 480 image at its original size with nearest sampling.
 // The raster layer is premultiplied so text can blend over any scene.
-#define UI_WIDTH 640u
-#define UI_HEIGHT 480u
+#define UI_WIDTH EQOAX_TV_WIDTH
+#define UI_HEIGHT EQOAX_TV_HEIGHT
 #define UI_BYTES (UI_WIDTH*UI_HEIGHT*4u)
 #include "hud_tiles.h"
 static HudTiles hud_tiles;
@@ -17,6 +17,32 @@ static void open_overlay(void) {
     // Acquire the CPU drawing buffer after the last collision query.
 }
 
+// Use only the unused tail of the active vertex bank, after all field
+// draws and cached scenery ranges. Never wrap or wait for overlay space.
+// The original four reserved vertices remain available for the fallback.
+static unsigned hud_geometry(const HudTiles *tiles,Vertex *bank,unsigned bytes,
+                             unsigned used,uint32_t *indices){
+    if(!tiles->partial||used<4*sizeof(Vertex)||used>bytes)return 0;
+    unsigned first=stream_index(used,sizeof(Vertex)),limit=bytes/sizeof(Vertex);
+    if(limit>65536)limit=65536;
+    if(first>=limit)return 0;
+    HudBox boxes[HUD_BOXES];
+    const unsigned count=hud_boxes(tiles,boxes,(limit-first)/4);
+    for(unsigned i=0;i<count;i++){
+        const HudBox b=boxes[i];
+        const float x=b.x0,y=b.y0,r=b.x1,t=b.y1;
+        const Vertex v[4]={
+            {{x,y,1},{1,1,1,1},{x,y}},{{r,y,1},{1,1,1,1},{r,y}},
+            {{r,t,1},{1,1,1,1},{r,t}},{{x,t,1},{1,1,1,1},{x,t}}
+        };
+        const unsigned at=first+4*i;
+        memcpy(bank+at,v,sizeof v);
+        indices[0]=at;indices[1]=at+1;indices[2]=at+2;
+        indices[3]=at;indices[4]=at+2;indices[5]=at+3;
+        indices+=6;
+    }
+    return count*6;
+}
 static void present_overlay(void) {
     static const float tint[16]={1,1,1,1,0,1,0,1,0,0,0,0,0,0,0,0};
     static const Vertex corners[4]={
@@ -30,10 +56,15 @@ static void present_overlay(void) {
     // for the previous frame before reusing its texture. No current draw
     // can reference the overlay vertices or texture until this command.
     hud_transfer(&hud_tiles,ui_texture,ui_pixels);
-    memcpy(gpu,corners,sizeof corners);
+    unsigned words=ui_over_scene?hud_geometry(&hud_tiles,gpu,bank_bytes,
+        gpu_next*stream_stride,frame_index_words):0;
+    if(!words){
+        memcpy(gpu,corners,sizeof corners);
+        memcpy(frame_index_words,indices,sizeof indices);
+        words=6;
+    }
     if(stream_stride!=sizeof(Vertex))bind_stream(sizeof(Vertex));
     field_flush();
-    memcpy(frame_index_words,indices,sizeof indices);
     __asm__ __volatile__("sfence" ::: "memory");
     uint32_t *p=pb_begin();
     p=pb_push1(p,NV097_BREAK_VERTEX_BUFFER_CACHE,0);
@@ -64,7 +95,7 @@ static void present_overlay(void) {
     // Nearest sampling with the same legal kernel selector as the 3D pass.
     p=pb_push1(p,NV097_SET_TEXTURE_FILTER,0x01012000u);
     pb_end(p);
-    draw_index_range(0,6);
+    draw_index_range(0,words);
     field_flush();
     p=pb_begin();
     p=pb_push1(p,NV097_SET_DEPTH_MASK,1);

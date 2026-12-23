@@ -120,14 +120,23 @@ struct Draw {
         text(c,left+offset,y-12,name,black,alpha,left,left+160);
     }
     void ability_name(int i,int x,int y,float alpha){
-        auto a=quick[i];const char *label=a?a->name:"";
+        auto a=quick[i];
+        const auto *gem=!a&&i<5?quick_gems::empty(g.bars.bar*5+i):nullptr;
+        const char *label=a?a->name:gem?gem->label:"";
         int left=x-79;
-        int offset=ability_scroll.update(a?a->id:none,length(label),158,alpha>.35f);
+        int offset=ability_scroll.update(a?a->id:gem?0x0b7f0000u+g.bars.bar*5+i:none,length(label),158,alpha>.35f);
         text(c,left+offset+2,y-10,label,black,alpha,left,left+158);
         text(c,left+offset,y-12,label,white,alpha,left,left+158);
     }
     void ability(unsigned i,int x,int y,float alpha){
-        const auto *a=quick[i];if(!a||!a->icon)return;
+        const auto *a=quick[i];
+        if(!a&&i<5&&quick_gems::empty(g.bars.bar*5+i)){
+            int left=x+11-length("Q")/2;
+            text(c,left+1,y+1,"Q",black,alpha);
+            text(c,left,y,"Q",white,alpha);
+            return;
+        }
+        if(!a||!a->icon)return;
         const auto *p=sheet(a->icon);
         if(p&&p->w>=22&&p->h>=22)
             c.blit(a->icon,x,y+top,0,0,22,22,22,22,0,opacity(alpha));

@@ -19,6 +19,8 @@ flora::Grid grass;
 bool planted;
 struct Entry { unsigned kind,key,start,limit,turn; };
 Entry cache[4096];
+// The high bit says a key from this bucket may live in a second
+// group of four. The low bits rotate victims only when both are full.
 unsigned char next_mesh[1024];
 unsigned turn=1;
 ActorInfo models[1024];
@@ -150,6 +152,7 @@ extern "C" void *media_title_scratch(unsigned required,int *fresh){
     if(!title_in_cache){
         window.reset();
         memset(cache,0,sizeof cache);
+        memset(next_mesh,0,sizeof next_mesh);
         top=0;
         title_in_cache=true;
     }
@@ -165,16 +168,31 @@ static const Mesh *lookup(unsigned kind,unsigned at,unsigned n,bool fetch){
        (kind==MEDIA_ACTOR&&n==sizeof(Mesh)))return nullptr;
     if(!fetch&&title_in_cache)return nullptr;
     title_in_cache=false;
-    unsigned bucket=(((at>>2)*2654435761u)>>22)^((kind*523u)&1023);
+    const unsigned hash=(at>>2)*2654435761u;
+    const unsigned bucket=(hash>>22)^((kind*523u)&1023);
     Entry *base=cache+bucket*4,*slot=nullptr;
-    for(unsigned i=0;i<4;i++){
-        auto &e=base[i];
-        if(!e.turn||(e.turn!=turn&&(e.turn+1!=turn||e.start<top))){slot=&e;continue;}
-        if(e.key==at&&e.kind==kind&&e.limit-e.start==n)
-            return reinterpret_cast<const Mesh*>(bytes+e.start);
+    // A busy view can fit in the ring but collide in one directory set.
+    // Avoid repeated HDD seeks for those meshes without allocating more
+    // RAM. Probe the alternate set on insertion or after a previous spill.
+    unsigned char &hint=next_mesh[bucket];
+    for(unsigned probe=0;probe<2;++probe){
+        Entry *group=probe?cache+((bucket^((hash>>12)|1u))&1023u)*4:base;
+        for(unsigned i=0;i<4;i++){
+            auto &e=group[i];
+            if(!e.turn||(e.turn!=turn&&(e.turn+1!=turn||e.start<top))){
+                if(!slot)slot=&e;
+                continue;
+            }
+            if(e.key==at&&e.kind==kind&&e.limit-e.start==n)
+                return reinterpret_cast<const Mesh*>(bytes+e.start);
+        }
+        if(!(hint&128)&&(!fetch||slot))break;
     }
     if(!fetch)return nullptr;
-    if(!slot)slot=base+(next_mesh[bucket]++&3);
+    if(!slot){
+        slot=base+(hint&3);
+        hint=(hint&128)|((hint+1)&3);
+    }else if(slot<base||slot>=base+4)hint|=128;
     if(top+n>size){top=0;turn++;}
     const unsigned start=top;
     top=(top+n+15u)&~15u;

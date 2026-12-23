@@ -58,7 +58,7 @@ pub(crate) fn swizzle(mut x:u32, mut y:u32, mut w:u32, mut h:u32)->usize{
 // Compare the final Xbox representation so the converter never welds by
 // position alone. Keeping the triangle sequence also preserves transparent
 // layers, collision IDs and the order used to build projected shadows.
-fn compact(vertices: &mut Vec<u8>, indices: &mut [u8], stride: usize) -> io::Result<()> {
+fn compact(vertices: &mut Vec<u8>, indices: &mut [u8], stride: usize) -> io::Result<Vec<u16>> {
     let count = vertices.len() / stride;
     if count > u16::MAX as usize || !vertices.len().is_multiple_of(stride) || !indices.len().is_multiple_of(2) {
         return Err(io::Error::other("invalid vertex or index stream"));
@@ -80,7 +80,7 @@ fn compact(vertices: &mut Vec<u8>, indices: &mut [u8], stride: usize) -> io::Res
         pair.copy_from_slice(&mapped.to_le_bytes());
     }
     *vertices = output;
-    Ok(())
+    Ok(remap)
 }
 
 #[cfg(test)]
@@ -158,6 +158,9 @@ impl<'a> Pack<'a>{
     }
 
     pub fn mesh(&mut self,m:&Model)->io::Result<Mesh>{
+        self.mesh_with_glow(m,&[])
+    }
+    pub fn mesh_with_glow(&mut self,m:&Model,glow:&[[i8;3]])->io::Result<Mesh>{
         let mut out=Mesh{at:address(self.geo_at)?,low:[f32::MAX;3],high:[f32::MIN;3],..Default::default()};
         let mut v=Vec::with_capacity(m.pos.len()*36);
         let mut b=Vec::new();
@@ -201,7 +204,7 @@ impl<'a> Pack<'a>{
             }
         }
         let stride=if m.skinned {36} else {28};
-        if self.share_vertices {compact(&mut v,&mut idx,stride)?;}
+        let remap=if self.share_vertices {compact(&mut v,&mut idx,stride)?}else{Vec::new()};
         let header=[(v.len()/stride) as u32,idx.len() as u32/2,b.len() as u32/72,m.skinned as u32];
         while !idx.len().is_multiple_of(4){idx.push(0);}
         words(&mut self.geo,&header)?;
@@ -209,6 +212,24 @@ impl<'a> Pack<'a>{
         self.geo.write_all(&b)?;
         self.geo.write_all(&idx)?;
         out.size=(16+v.len()+idx.len()+b.len()) as u32;
+        // Optional tail after the aligned index buffer. Use the first
+        // original vertex of every compacted run, matching compact().
+        if !glow.is_empty(){
+            if glow.len()!=remap.len(){return Err(io::Error::other("wrong glow vertex count"));}
+            let mut tail=Vec::with_capacity(8+3*(v.len()/stride));
+            tail.extend_from_slice(b"GLW1");
+            let mut want=0usize;
+            for (&id,n) in remap.iter().zip(glow){
+                if id as usize==want{
+                    tail.extend(n.iter().map(|&x|x as u8));
+                    want+=1;
+                }
+            }
+            if want!=v.len()/stride{return Err(io::Error::other("incomplete glow remap"));}
+            while !tail.len().is_multiple_of(4){tail.push(0);}
+            self.geo.write_all(&tail)?;
+            out.size+=tail.len() as u32;
+        }
         self.geo_at+=out.size as u64;
         self.max_model=self.max_model.max(out.size);
         self.count+=1;

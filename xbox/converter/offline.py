@@ -36,7 +36,7 @@ def convert():
     print("[3/8] Converting sound and music")
     iso_inputs.audio()
     print("[4/8] Building disc worlds, community worlds and character models")
-    iso_world.build(root, masks=xbox/"host/target/release/cloth_masks.exe")
+    iso_world.build(root, iso=disc, masks=xbox/"host/target/release/cloth_masks.exe")
     extra_worlds.convert(root,disc)
     choices = (xbox/"content/ui_data.hpp").read_text().split("constexpr Race races[]={")[1].split("};")[0]
     if tuple(map(int, re.findall(r"\},(\d+),[-.\df]+,", choices))) != CLASS_MASKS:

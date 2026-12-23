@@ -2,6 +2,7 @@
 // Xbox HUD visibility. Only already drawn, solid world geometry can hide
 // a name. This never changes a target, movement, or an interaction request.
 #include "media.h"
+#include "face_groups.hpp"
 #include <cmath>
 
 namespace sight {
@@ -63,18 +64,19 @@ struct Segment {
         if(nearest&&t<*nearest)*nearest=t;
         return true;
     }
-    bool solid(const Mesh *m,float *nearest=nullptr)const{
+    bool solid(const Mesh *m,float *nearest=nullptr,const face_groups::Bounds *groups=nullptr)const{
         if(!m||m->skinned||from>=to)return false;
         const auto *ix=mesh_indices(m);
         for(unsigned j=0;j<m->passes;j++){
             const Surface &s=surfaces(m)[j];
             if(((s.blend||s.alpha)&&!(nearest&&s.blend==3))||s.layer||(s.lod!=0&&s.lod!=255))continue;
             if(s.first>m->indices||s.indices>m->indices-s.first)continue;
-            for(unsigned k=s.first;k+2<s.first+s.indices;k+=3){
-                if(ix[k]>=m->vertices||ix[k+1]>=m->vertices||ix[k+2]>=m->vertices)continue;
+            auto near=[&](const face_groups::Bounds &b){return box(b.lo,b.hi);};
+            if(face_groups::visit(s,groups,near,[&](unsigned k){
+                if(ix[k]>=m->vertices||ix[k+1]>=m->vertices||ix[k+2]>=m->vertices)return false;
                 auto v=[&](unsigned i){return point(packed_at(m,ix[k+i])->p);};
-                if(triangle(v(0),v(1),v(2),nearest)&&!nearest)return true;
-            }
+                return triangle(v(0),v(1),v(2),nearest)&&!nearest;
+            }))return true;
         }
         return false;
     }

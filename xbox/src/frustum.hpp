@@ -37,6 +37,18 @@ struct View {
         }
         return true;
     }
+    // The world shader interpolates fog by camera depth, not radial
+    // distance. Keep an entire object if its nearest corner can still
+    // contribute colour, including at the sides of the 640x480 image.
+    bool beyond(const float *lo,const float *hi,float end)const{
+        const float *m=matrix;
+        const float x=m[3]>=0?lo[0]:hi[0],y=m[7]>=0?lo[1]:hi[1],z=m[11]>=0?lo[2]:hi[2];
+        return x*m[3]+y*m[7]+z*m[11]+m[15]>end+2.f;
+    }
+    bool beyond(const float *center,float radius,float end)const{
+        const float *m=matrix;
+        return center[0]*m[3]+center[1]*m[7]+center[2]*m[11]+m[15]>end+radius+2.f;
+    }
     bool sphere(const float *center,float radius)const{
         for(const Plane &p:planes){
             if(p.x*center[0]+p.y*center[1]+p.z*center[2]+p.w < -radius*p.length)return false;

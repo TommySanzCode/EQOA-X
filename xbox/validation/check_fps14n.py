@@ -55,7 +55,7 @@ int main(){
 def run():
     hud.run()
     code=(SRC/'connection.inc').read_text()
-    check=('#include <cassert>\n#include "interface.hpp"\n#include "frame_history.hpp"\nusing namespace ui;\n'
+    check=('#include <cassert>\n#include "interface.hpp"\n#include "frame_history.hpp"\n#include "view_budget.hpp"\nusing namespace ui;\n'
            +MAIN.split('int main(){')[0]+code[code.index('struct MeterCosts'):code.index('unsigned others(')]
            +'int main(){'+MAIN.split('int main(){')[1])
     tools=Path('C:/msys64/mingw64/bin')

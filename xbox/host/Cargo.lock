@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "frontiers-xbox-host"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "drdp",
  "ee",

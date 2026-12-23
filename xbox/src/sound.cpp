@@ -1,6 +1,11 @@
 // Original PS2 block order and 48 kHz SPU voice mixer, feeding Xbox SDL.
 // File I/O stays on the game thread. Only the inactive ring half is updated.
 #include "sound.h"
+#include "audible.hpp"
+#include "disc_music.hpp"
+#include "arena_media.hpp"
+#include <cstdlib>
+extern "C" unsigned free_kib(void);
 #include "disk.hpp"
 #include "stream_voice.hpp"
 #include "ui_audio.hpp"
@@ -26,7 +31,7 @@ client::File file{};
 alignas(16) unsigned char chunk[stream::stereo_chunk_bytes];
 unsigned at,playing_half,end_half=2,gain;
 unsigned battle_setting;
-bool playing,repeating,combat,lobby;
+bool playing,repeating,combat,lobby,disc_slot;
 char track[96],battle[36];
 // The two VI sound request slots share one stream. StreamBgm fades the
 // previous voice to zero before starting the highest priority request.
@@ -49,6 +54,7 @@ struct StreamFade {
 } stream_fade;
 #include "voices.inc"
 #include "ambience.inc"
+#include "arena_stream.inc"
 void callback(void*,Uint8 *data,int n){
     if(n<=0)return;
     mix.render(reinterpret_cast<int16_t*>(data),(unsigned)n/4,playing?&bgm:nullptr);
@@ -65,6 +71,7 @@ void callback(void*,Uint8 *data,int n){
             pcm[i+1]=int(pcm[i+1])*amplitude/12000;
         }
     }
+    if(arena.playing)arena.buffer->output(reinterpret_cast<int16_t*>(data),unsigned(n)/2,gain);
     frontiers::output_channels(reinterpret_cast<int16_t*>(data),unsigned(n)/4,voices::stereo);
 }
 bool load(unsigned half){
@@ -170,6 +177,10 @@ extern "C" void sound_lobby(int enabled){
 extern "C" void sound_frame(const char *name,int loop,int fighting,unsigned now){
     if(!device)return;
     if(!name)name="";
+    auto &dj=disc_music::player;
+    const bool event_song=!dj.active&&arena.requested&&(arena.files&1)&&battle_setting;
+    if(event_song){name=arena_media::song;loop=1;fighting=0;}
+    if(dj.active){name=dj.selection();loop=dj.repeat==disc_music::One;fighting=0;}
     if(fighting){
         unsigned song=battle_setting>=1&&battle_setting<=8?battle_setting:1+((now>>3)%8);
         if(!combat)snprintf(battle,sizeof battle,"BGM\\BATTLE%02u.BGM",song);
@@ -177,10 +188,16 @@ extern "C" void sound_frame(const char *name,int loop,int fighting,unsigned now)
     }
     const bool stopped=combat&&!fighting&&strcmp(track,battle)==0;
     combat=fighting!=0;
-    const bool changed=strcmp(name,track)!=0;
+    const bool changed=strcmp(name,track)!=0||(playing&&dj.active!=disc_slot);
+    if(playing&&disc_slot&&!changed)repeating=loop!=0;
     auto next=stream_fade.step(playing,changed,stopped);
     if(next==StreamFade::Silence){stop();*track=0;}
-    else if(next==StreamFade::Start)begin(name,loop!=0);
+    else if(next==StreamFade::Start){
+        disc_slot=dj.active;
+        begin(name,loop!=0);
+        if(disc_slot&&!playing){dj.error();*track=0;}
+        if(event_song&&!playing){arena.files&=~1u;*track=0;}
+    }
     SDL_LockAudioDevice(device);
     if(playing&&stream_fade.falling)bgm.set_volume(stream_fade.volume(gain));
     mix.process();
@@ -188,21 +205,40 @@ extern "C" void sound_frame(const char *name,int loop,int fighting,unsigned now)
     SDL_UnlockAudioDevice(device);
     if(playing&&half!=playing_half){
         unsigned vacant=playing_half;playing_half=half;
-        if(half==end_half||!load(vacant))stop();
+        const bool ended=half==end_half;
+        if(ended||!load(vacant)){
+            stop();
+            if(!strcmp(track,arena_media::song)){arena.files&=~1u;*track=0;}
+            if(disc_slot){
+                // A manual change can be fading out at the last audio block.
+                if(dj.active&&!changed){if(ended)dj.finished();else dj.error();}
+                *track=0;
+            }
+        }
     }
 }
+extern "C" unsigned sound_arena_probe(){return arena.probe();}
+extern "C" void sound_arena_music(int active){arena.requested=active!=0;}
+extern "C" void sound_arena_close(){arena.close();}
+extern "C" int sound_film_step(unsigned now,int start){return arena.frame(now,start!=0);}
+extern "C" void sound_film_stop(){arena.stop();}
+extern "C" void sound_film_draw(unsigned *pixels,unsigned stride){
+    if(arena.playing&&pixels&&stride>=640)arena_media::render(arena.buffer->data+arena_media::pcm,pixels,stride);
+}
 extern "C" void sound_close(){
+    arena.close();
     if(device){
         stop();SDL_CloseAudioDevice(device);device=0;lobby=false;
         voices::bank.close();
         for(auto &v:voices::slots)v.r=nullptr;
         voices::ambient={};
-        *track=0;combat=false;stream_fade={};
+        *track=0;combat=false;disc_slot=false;disc_music::player={};stream_fade={};
     }
 }
 extern "C" void sound_listener(const float *p,const float *dir,int inside,unsigned now){
     if(!device)return;
     using namespace voices;
+    effects.count=0;
     memcpy(eye,p,sizeof eye);
     float length=sqrtf(dir[0]*dir[0]+dir[2]*dir[2]);
     right[0]=length>0?dir[2]/length:1;right[1]=length>0?-dir[0]/length:0;
@@ -224,7 +260,7 @@ extern "C" void sound_cue(const char *name,float volume,float pan){
     SDL_UnlockAudioDevice(device);
 }
 extern "C" void sound_effect(unsigned owner,unsigned id,const float *pos,float size,unsigned flags,int first){
-    if(device)voices::positioned(voices::Kind::Effect,owner,id,pos,size,flags,first);
+    if(device)voices::queue_effect(owner,id,pos,size,flags,first);
 }
 extern "C" void sound_placed(unsigned owner,unsigned id,const float *pos,float size){
     if(device)voices::positioned(voices::Kind::Placed,owner,id,pos,size,0x40000,true);
@@ -232,12 +268,15 @@ extern "C" void sound_placed(unsigned owner,unsigned id,const float *pos,float s
 extern "C" void sound_stop_effect(unsigned owner){
     if(!device)return;
     SDL_LockAudioDevice(device);
+    voices::effects.remove(owner);
     if(auto *v=voices::find(voices::Kind::Effect,owner))v->r=nullptr;
     SDL_UnlockAudioDevice(device);
 }
 extern "C" void sound_actor(EqoaPlayer *p,const float *at,unsigned owner,unsigned continuous,float gain){
     if(!device)return;
-    float pan=0,level=voices::spatial(at,50,pan);
+    // Still consume pending animation triggers while inaudible. A delayed
+    // trigger would play the old step when this character came back in range.
+    float pan=0,level=audible::characters.hears(owner)?voices::spatial(at,50,pan):0;
     SDL_LockAudioDevice(device);
     eqoa_process_sounds(p,&voices::sink,level,pan);
     if(continuous&&level*gain>0&&!p->sprite->dead){
@@ -248,7 +287,7 @@ extern "C" void sound_actor(EqoaPlayer *p,const float *at,unsigned owner,unsigne
         if(v)v->set(level*gain,pan);
     }
     for(auto &layer:p->state.current){
-        if(auto *v=voices::handle(layer.voice_handle))v->touched=true;
+        if(level>0)if(auto *v=voices::handle(layer.voice_handle))v->touched=true;
     }
     SDL_UnlockAudioDevice(device);
 }

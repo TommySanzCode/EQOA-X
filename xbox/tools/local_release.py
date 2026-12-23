@@ -1,4 +1,4 @@
-"""Make local 0.15.0 source candidates from a dedicated, tracked baseline and reviewed changes.
+"""Make local 0.15.1 source candidates from a dedicated, tracked baseline and reviewed changes.
 
 Run from the development workspace. No git writes or publication. The assembly
 inputs under dist, original media, personal settings, emulator and live host are
@@ -17,14 +17,15 @@ import tempfile
 
 X=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(X))
-VERSION="0.15.0"
+VERSION="0.15.1"
 PREFIX="EQOA-X-"+VERSION
 CHANGE=['host/src/selection.rs','host/src/reports.rs','validation/check_field_target.cpp','SOURCES.md',
-        'server/bridge/xbox_signs.go','server/bridge/xbox_banks.go','server/bridge/xbox_paladin.go','host/src/bin/disc.rs','host/src/bin/atlas.rs','host/src/bin/flora.rs','host/src/regions.rs',
+        'server/bridge/xbox_shops.go','server/bridge/xbox_signs.go','server/bridge/xbox_banks.go','server/bridge/xbox_paladin.go','host/src/bin/actors.rs','host/src/worlds.rs','host/src/bin/disc.rs','host/src/bin/atlas.rs','host/src/bin/flora.rs','host/src/regions.rs',
         'host/src/community.rs','host/src/inspection.rs','host/src/signals.rs','host/src/hired.rs','host/src/commerce.rs','host/src/market.rs','host/src/parity.rs','host/src/combat.rs','host/net14/lib.rs','host/net14/build.rs',
         'BUILD_FROM_ISO.md','iso_inputs.py','validation/starter_routes.py','validation/check_controls14j.py',
         'extra_worlds.py','extra_worlds.json','server/bridge/xbox_scouts.go','server/bridge/xbox_tiers.go',
-        'build.py','boot_build.py','iso_world.py','host/Cargo.toml','host/Cargo.lock',
+        'build.py','boot_build.py','boot/timing.py','iso_world.py','iso_world.json','host/Cargo.toml','host/Cargo.lock',
+        'tools/arena_media.py','validation/check_particles14m.py','host/src/intro.rs',
         'host/src/gateway.rs','host/src/navigation.rs','host/src/bin/session.rs',
         'host/src/bin/sound.rs','iso_pipeline.py','validation/check_spell_audio.py','validation/gear_levels.py',
         'server/versions/__init__.py','server/versions/check.py','server/versions/xbox_rewards.go',
@@ -37,6 +38,22 @@ CHANGE=['host/src/selection.rs','host/src/reports.rs','validation/check_field_ta
         'validation/check_character_choices.py','validation/check_freeport.py','validation/freeport_depth.cpp',
         'validation/check_region14n.py','validation/check_town14n.py','validation/check_scenery.c',
         'validation/walk_test.cpp','validation/freeport_results.md','validation/check_totem_cast.py',
+        'validation/check_indices.inc','validation/check_runs.inc','validation/check_scenery.py',
+        'validation/check_fps14m.py','validation/check_fps14n.py',
+        'validation/performance/areas.py','validation/performance/clip_metrics.cpp',
+        'validation/performance/depth_capture.cpp','validation/performance/depth_check.py',
+        'validation/performance/probe.py','validation/performance/range.cpp',
+        'validation/performance/streets.py','validation/performance/crowd_route.py',
+        'validation/performance/city.py','validation/performance/city.cpp',
+        'validation/performance/actor_oracle.inc','validation/performance/cover.cpp',
+        'validation/performance/read_range.py','validation/read_meter14m.py',
+        'validation/performance/README.md','validation/performance/workload.py',
+        'validation/performance/traffic.py','validation/performance/traffic.c',
+        'validation/performance/traffic.cpp','validation/performance/obs_meter.py',
+        'validation/performance/frame_cost.py','validation/performance/frame_cost.inc',
+        'validation/performance/selector.cpp','validation/performance/selector.py',
+        'validation/performance/sweep.py','validation/performance/views.cpp',
+        'validation/performance/world_depth.py','validation/performance/verify.py',
         'server/bridge/xbox.go','export.py','tools/local_release.py','branding/eqoax.ico','branding/icon.py']
 BLOCKED={'.key','.pem','.crt','.dll','.log','.xbe','.iso','.exe','.bin','.db','.sqlite',
          '.db-wal','.mp3','.wav','.pss','.esf','.csf','.mp4','.pcap','.7z','.zip','.pfx'}
@@ -77,7 +94,8 @@ def package(dst,title,source,execute):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--base',type=Path,required=True)
-    ap.add_argument('--out',type=Path,default=X/'dist/release-0.15.0')
+    ap.add_argument('--out',type=Path,default=X/'dist'/('release-'+VERSION))
+    ap.add_argument('--readme',type=Path,help='Keep the current main branch introduction and support links')
     args=ap.parse_args()
     base=args.base.resolve()
     head=subprocess.check_output(['git','-C',base,'rev-parse','HEAD'],text=True).strip()
@@ -114,16 +132,36 @@ def main():
     prefix,rest=protocol.split('\n',1)
     source['xbox/PROTOCOL.md']=(prefix+"""
 
-## 0.15.0 session extensions
+## 0.15.x session extensions
 
 The Xbox may report its installed community world numbers and checksums with request 62 before character selection. The host sends the matching list to the world. Six base worlds remain available without a report. Use the matching manager and client to access the additional regions.
 
 In the world, request 60 carries the little-endian words `0x5842140d, 0`. An opted-in session can answer the current dialogue by its identifier with 61, inspect an item with 63, request equipment totals with 64, or target a party member with 65. The listener checks selection state before acting on a party request. The earlier counter protocol remains in use.
+
+## Optional controller, map and arena messages
+
+In field rules (191), bit 28 disables automatic rotations and bit 27 offers single-action Quick Chat shortcuts in unused ability slots. The host derives these from the world's Auto-Cast and Spell Bars policy. An original-rules character lock disables both. These are presentation settings. No new spell, input sequence, server inventory slot or special chat command is created.
+
+World request 40 with two little-endian words, 2 and `0x58421501`, subscribes the open service map to spell vendor classes. Use `0x58421500` to unsubscribe. The host sends 231 only on change. Each row is a pair of 32-bit words for actor ID and class (0 through 15, or 255 for mixed stock). An empty payload clears the list. Quest locations, progress and map policy still use the existing rules.
+
+In world 20, request 40 with words 3 and `0x58421500 | mask` advertises prepared local media. Bit 0 means the arena song. Bit 1 means the finale. With no files the client sends no request. Event 232 carries two 32-bit words, the current song flag and a nonzero finale instance to start once, or zero. It never contains a filename or URL. Older hosts ignore both requests. Neither message replaces camera readiness or changes the server's encounter timer.
 """+rest).encode()
     readme=source['README.md'].decode()
-    info="""## Version 0.15.0
+    if args.readme:
+        marker='## Build your Xbox copy'
+        current=args.readme.read_text(encoding='utf8')
+        if current.count(marker)!=1 or readme.count(marker)!=1:
+            raise ValueError('Check the main README headings')
+        readme=current.split(marker)[0]+marker+readme.split(marker)[1]
+    info="""## Version 0.15.1
 
 The Windows [converter](xbox/converter/README.md) builds from a personal Frontiers disc offline. The [server manager](xbox/manager/README.md) controls one world at a time and downloads a verified starting database on first launch. Hosts can import local terrain and combat data separately. See the [GM guide](xbox/manager/GM-TOOLS.md) and [quest revision notes](xbox/server/versions/README.md) before changing a world.
+
+This update uses native 4:3 video and cuts down on work in crowded towns. The client skips characters hidden behind solid walls and spends less time lighting scenery outside the picture. Auto brings fog closer when frame rates stay low. You may see less distant detail in busy areas.
+
+In the world, press **Start** and then **Back** for World Status. **White** toggles the FPS meter, which starts hidden. **Black** switches between Auto and the original view distance for this session. See [the performance checks](xbox/validation/performance/README.md) for details.
+
+Upgrading from 0.15.0? Run the new converter with your own disc and copy the complete EQOA folder into a new directory on your Xbox. On the host, back up the profile and stop the old server before opening the new manager.
 
 The desktop programs use separate build instructions. The source build steps above are for developers who want to build the game directly."""
     source['README.md']=readme.replace('## Version 0.14.10',info).replace('0.14.10',VERSION).encode()
@@ -145,7 +183,7 @@ The desktop programs use separate build instructions. The source build steps abo
     export.source(host)
     d=host.data
     d['CREDITS.md']=source['CREDITS.md']
-    d['README.md']=(b'# EQOA-X Server Source 0.15.0\n\nStart with the [Windows application build and operator guide](manager/README.md), '
+    d['README.md']=(b'# EQOA-X Server Source 0.15.1\n\nStart with the [Windows application build and operator guide](manager/README.md), '
         b'[game master guide](manager/GM-TOOLS.md) and [quest versioning](server/versions/README.md). '
         b'The Go and Rust source dependencies selected for this release are included. '
         b'See [credits](CREDITS.md) and the included licenses. The following instructions cover the command line programs.\n\n'+d['README.md'])

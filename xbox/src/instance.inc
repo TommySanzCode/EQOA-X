@@ -1,6 +1,32 @@
 // Remote camera marks never move the player or alter sent headings.
 // The world ticket is acknowledged only after this console has streamed a frame.
 namespace instance {
+bool probed,notified,film;
+unsigned files,seen;
+void media(bool connected){
+    if(!g.inside||s.player.world!=20||!(s.extras&(1u<<23))){
+        if(probed)sound_arena_close();
+        probed=notified=film=false;seen=files=0;
+        return;
+    }
+    if(!probed){probed=true;files=sound_arena_probe();}
+    if(!files)return;
+    if(!notified)notified=command(GUIDE_ACTION,3,0x58421500u|files)!=0;
+    sound_arena_music(s.arena_song&&(!s.intro.serial||s.intro.count)&&l.page!=Page::options);
+    const unsigned cue=s.arena_ending;
+    s.arena_ending=0;
+    const bool start_film=cue&&seen!=cue&&(files&2);
+    if(cue)seen=cue;
+    if(!connected||l.page!=Page::play||s.dead||s.intro.serial){
+        if(film)sound_film_stop();
+        film=false;return;
+    }
+    if(film&&hit(start|B)){
+        sound_film_stop();film=false;
+        g.pressed=0;g.start_key={};return;
+    }
+    film=sound_film_step(g.tick,start_film)!=0;
+}
 bool playing(){return s.intro.count&&s.intro.world==s.player.world&&l.page==Page::play&&!s.dead;}
 void stop(){
     if(reports::send(35,s.intro.serial))s.intro={};

@@ -31,20 +31,25 @@ int main(){
     for(unsigned i=1;i<=14;i++)meter.present(true,now+i*37);
     now+=518;
     assert(!strcmp(meter.label,"27.0 FPS"));
-    meter.draw(c);
+    meter.draw(c,false,900);
+    assert(c.width("Auto 900")<=86&&c.width("Fixed 900")<=86);
     unsigned lit=0;
     for(unsigned i=0;i<640*480;i++)if(pixels[i]){
-        assert(i%640>=111&&i%640<197&&i/640>=364&&i/640<387);
+        assert(i%640>=111&&i%640<197&&i/640>=343&&i/640<387);
         if(pixels[i]==ivory)lit++;
     }
     assert(lit>30);
     assert(c.width("99.9 FPS")<=86);
+    for(auto label:{"Black  Range auto 900    X  Report    Y  Community","Black  Range fixed 900    X  Report    Y  Community"}){
+        printf("Range control width %d\n",c.legend(label,0,0,ivory,false));
+        assert(c.legend(label,0,0,ivory,false)<=490);
+    }
     assert(c.legend("White  Show FPS     A  Camp     B  Back",0,0,ivory,false)<=490);
     assert(c.legend("White  Hide FPS     A  Camp     B  Back",0,0,ivory,false)<=490);
     unsigned right=22;
     for(auto p="Target";*p;p++)right+=glyphs[(unsigned)*p].w+1;
     assert(right<=111);
-    printf("PASS interval timing, wrap, hitch, menu reset, status prompts and FPS bounds. Target ends by x%u, meter x111-196 y364-386.\n",right);
+    printf("PASS interval timing, wrap, hitch, menu reset, status prompts and FPS bounds. Target ends by x%u, meter x111-196 y343-386.\n",right);
 }
 '''
 
@@ -53,10 +58,10 @@ def run():
     f=(SRC/'field.cpp').read_text()
     assert 'bool show_fps;' in c and '!performance.show_fps?"White  Show FPS' in c
     assert 'meter.present(playing,recent.last);' in c
-    assert 'if(draw&&performance.show_fps)performance.meter.draw(c);' in f
+    assert 'if(draw&&performance.show_fps)performance.meter.draw(c,performance.range.fixed,unsigned(performance.range.shown));' in f
     assert 'if(hit(PAD_WHITE))performance.show_fps=!performance.show_fps;' in f
     assert f.index('video_end();')<f.index('performance.present(draw&&!s.dead&&l.page==Page::play);')
-    code=('#include <cassert>\n#include "interface.hpp"\nusing namespace ui;\n'
+    code=('#include <cassert>\n#include <initializer_list>\n#include "interface.hpp"\nusing namespace ui;\n'
           +c[c.index('struct LiveFps {'):c.index('struct Performance {')]+PROBE)
     tools=Path('C:/msys64/mingw64/bin')
     env=dict(os.environ,PATH=str(tools)+os.pathsep+os.environ['PATH'])
