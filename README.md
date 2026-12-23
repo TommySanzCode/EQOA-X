@@ -8,15 +8,6 @@ The idea is simple. Plug a controller into a 64 MB Xbox, pick a world, and meet 
 
 The client runs natively on the console. The goal is to keep the feel of the PS2 game.
 
-Found a bug while building or playing EQOA-X? Have an idea for the project? Leave a comment here for quick feedback, or use one of the links below to open a separate issue we can track.
-
-Report a bug — Tell us what happened, what you expected, and how we can reproduce it.
-Ask a question — Get help with building the game, running it on Xbox or an emulator, or hosting a world.
-Suggest an improvement — Describe what you’d change and how it would help.
-If someone has already reported the same problem, add your details to their report. For new bugs, please open one issue per problem and include your EQOA-X version and setup if you know them.
-
-Screenshots and short error messages are welcome. Please hide personal details, passwords, and server addresses, and keep disc images, game files, and saves private.
-
 Thanks for testing EQOA-X and helping us bring EQOA to the original Xbox!
 
 ## Build your Xbox copy
